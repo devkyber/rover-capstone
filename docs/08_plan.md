@@ -95,6 +95,25 @@ instead of the swept 0.302 × 0.283, `footprint_padding` 0, and Regulated Pure
 Pursuit `max_allowed_time_to_collision_up_to_carrot` 0.5 s instead of 1.2 s.
 With the swept footprint the door gap had no cell below the inscribed cost.
 Whether to keep these is open: the swept footprint protects turns in place.
+Kept as defaults since (all spaces, not the door alone): footprint 0.26 × 0.27 m
+half-size, padding 0, inflation 0.4/0.45 m, collision look-ahead 0.5 s, and
+`inf_is_valid` on the scan sources so beams with no return clear people who
+walked away. Not yet driven on the vehicle as defaults.
+
+Same run, from the recording (`logs/runs/20261210-140950_boot`):
+
+- Two shoes in the corridor at about (4.1, 8.7) and (4.1, 9.3) were driven over:
+  pitch rate up to 125 °/s and an 85 m/s² vertical spike against a 2 °/s, 0.3 m/s²
+  driving baseline. Neither sensor saw them: the LiDAR plane is about 0.18 m up,
+  and the D455 obstacle cloud showed 30–45 points in the path all the time with no
+  rise before either shoe (and the depth layer was off).
+- Escape reported "odometry unavailable" 1591 times though `/odometry/local`
+  had only 12 gaps over 0.3 s: messages arrive older than its sensor timeout
+  under CPU load, so recovery is off when it is most needed.
+- LiDAR rate fell to 2 Hz at times with 191 CRC errors; IMU FIFO overflowed 18
+  times. Estimator: aligned throughout, position sigma grew to 0.64 m, odometry
+  path 33.1 m against 30.6 m from SLAM (includes slip in the door).
+- Startup steering alignment now retries a timeout twice before staying released.
 
 Open from these runs: Jetson load average 9–13 on 6 cores with the stack
 alone, so Nav2 misses its 10 Hz control rate; the D455 sees almost no floor

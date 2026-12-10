@@ -8,7 +8,7 @@ controller_server:
       min_approach_linear_velocity: 0.025
       approach_velocity_scaling_dist: 0.35
       use_collision_detection: true
-      max_allowed_time_to_collision_up_to_carrot: 1.2
+      max_allowed_time_to_collision_up_to_carrot: 0.5   # 1.2 stopped the rover in a 0.7 m door (2026-12-10)
       use_regulated_linear_velocity_scaling: true
       regulated_linear_scaling_min_radius: 0.35
       regulated_linear_scaling_min_speed: 0.04

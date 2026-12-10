@@ -299,3 +299,18 @@ def test_d200_inward_feedback_disables_torque_during_estop(drive, monkeypatch, s
     assert not drive.ready and not drive.last_bus_error
     assert not any(s.torque for s in bus.servos.values())
     assert not drive._cmd_subs and not drive.last_bus_error
+
+
+def test_alignment_timeout_retries_then_gives_up(drive, monkeypatch):
+    """A wheel that misses the alignment window is retried, then the drive stays released."""
+    from rover_drive import drive_node
+    monkeypatch.setattr(DriveNode, "_steering_centered", lambda self, state: False)
+    for attempt in range(1, drive_node.STARTUP_ALIGN_ATTEMPTS + 1):
+        drive._release()
+        assert drive._bring_up() and not drive.ready
+        drive._alignment_deadline = 0.0          # window already over
+        drive._alignment_cycle()
+        assert not drive.ready and drive._align_timeouts == attempt
+        if attempt < drive_node.STARTUP_ALIGN_ATTEMPTS:
+            assert math.isfinite(drive._next_try) and "retry" in drive.error
+    assert drive._next_try == math.inf

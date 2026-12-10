@@ -85,9 +85,12 @@ def generate_launch_description():
         # bags left no plannable floor ("start in lethal space"); 0.35/0.4 without
         # padding scraped walls 63 times in the lab simulation. 0.45/0.5 with 0.02
         # padding: 2 contacts in exploration, go-and-return passed (sim, 2026-12-09).
-        DeclareLaunchArgument("footprint_padding", default_value="0.02"),
-        DeclareLaunchArgument("local_inflation", default_value="0.45"),
-        DeclareLaunchArgument("global_inflation", default_value="0.5"),
+        # Vehicle, 2026-12-10: with the swept footprint and 0.02 padding a 0.7 m door had
+        # no plannable cell; it passed with the straight-tyre footprint and no padding.
+        # 0.4/0.45 is not yet tried on the vehicle as a default.
+        DeclareLaunchArgument("footprint_padding", default_value="0.0"),
+        DeclareLaunchArgument("local_inflation", default_value="0.4"),
+        DeclareLaunchArgument("global_inflation", default_value="0.45"),
         Node(package="rover_drive", executable="drive_node", name="drive",
              parameters=[cfg], output="screen"),
         Node(package="rover_drive", executable="station_link", name="station_link",

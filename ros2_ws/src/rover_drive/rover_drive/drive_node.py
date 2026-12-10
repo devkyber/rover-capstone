@@ -43,6 +43,9 @@ MAX_CONSECUTIVE_BUS_FAILURES = 3
 STARTUP_ALIGN_TIMEOUT_S = 4.0
 STARTUP_ALIGN_COUNTS = 8
 STARTUP_ALIGN_MAX_SPEED_RAW = 2
+# A timed-out alignment is retried (a wheel turned far by hand can take more than one
+# window, 2026-12-10); after this many timeouts in a row the drive stays released.
+STARTUP_ALIGN_ATTEMPTS = 3
 
 
 class DriveNode(Node):
@@ -101,6 +104,7 @@ class DriveNode(Node):
         self._bus_failures = 0
         self._steering_inhibited = False
         self._alignment_deadline = None
+        self._align_timeouts = 0
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(FlipState, "/rover/flip_state", self._on_flip, 10)
@@ -173,6 +177,7 @@ class DriveNode(Node):
                 self._close_inputs()
             else:
                 self._next_try = 0.0
+                self._align_timeouts = 0       # operator release: full alignment retries again
                 self._open_inputs()
 
     # ── bus bring-up ──────────────────────────────────────────────────
@@ -264,6 +269,7 @@ class DriveNode(Node):
                 raise BusError("steering alignment feedback lost")
             if self._steering_centered(state):
                 self.bus.torque(self.drive_ids, True)
+                self._align_timeouts = 0
                 self._mark_ready()
             elif timed_out:
                 raise SteeringFeedbackError("Steering alignment timed out")
@@ -271,7 +277,12 @@ class DriveNode(Node):
             self._steering_inhibited = True
             self.error = str(e)
             self._release()
-            self._next_try = math.inf if timed_out else time.monotonic() + 2.0
+            if timed_out:
+                self._align_timeouts += 1
+            give_up = self._align_timeouts >= STARTUP_ALIGN_ATTEMPTS
+            self._next_try = math.inf if give_up else time.monotonic() + 2.0
+            if timed_out and not give_up:
+                self.error += f" (retry {self._align_timeouts}/{STARTUP_ALIGN_ATTEMPTS - 1})"
         except (BusError, OSError) as e:
             self.last_bus_error = self.error = str(e)
             self._release()

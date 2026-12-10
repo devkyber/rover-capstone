@@ -11,7 +11,9 @@ drive:
     wheel_radius: 0.100         # m: nominal Ø200; check effective rolling radius on the assembled rover
     steer_asymmetric_limits: true    # Ø200 steering range, independent of the calibrated rolling radius
     align_steering_on_startup: true
-    footprint_half: [0.302, 0.283] # m, provisional Ø200 swept half length and half width from the USD model
+    footprint_half: [0.26, 0.27]   # m; tyres straight 0.245 x 0.26 plus 1.5 cm. The swept 0.302 x 0.283 left a
+                                   # 0.7 m door and the cleared lab unplannable (2026-12-10); turns in place rely on
+                                   # the collision monitor instead
     max_drive_raw: 135          # Goal Velocity limit, 0.229 rpm/count (XH430 default)
     steer_hold_speed: 0.02      # m/s per wheel: below it the steering holds (rover_core/swerve.py)
     steer_deadband_deg: 6.0     # heading changes smaller than this are driven by projection, not steered

@@ -210,6 +210,7 @@ local_costmap:
         scan:
           topic: /scan_upright
           max_obstacle_height: 2.0
+          inf_is_valid: True          # no return = free out to raytrace range: clears people who walked off
           clearing: True
           marking: True
           data_type: "LaserScan"
@@ -279,6 +280,7 @@ global_costmap:
         scan:
           topic: /scan_upright
           max_obstacle_height: 2.0
+          inf_is_valid: True          # no return = free out to raytrace range: clears people who walked off
           clearing: True
           marking: True
           data_type: "LaserScan"
