@@ -55,3 +55,42 @@ def test_stale_lost_and_malformed_readings_do_not_trigger_a_return():
     feed(node, {"soc": 0.12})
     MissionNode._check_battery(node)
     assert node.battery_rtb and "12%" in node.actions[0][1]
+
+
+def explorer(goal, pose):
+    node = SimpleNamespace(goal=goal, pose=pose, explore_reach=0.5, explore_progress_m=0.3,
+                           explore_progress_s=25.0, goal_best=(math.inf, 0.0), reached=[],
+                           goal_seq=1, result=None, events=[], actions=[])
+
+    def cancel():
+        node.goal_seq += 1
+        node.goal = None
+    node._cancel_goal = cancel
+    node.event = node.events.append
+    node.decide = lambda action, reason, **data: node.actions.append((action, reason))
+    return node
+
+
+def test_explore_frontier_within_reach_counts_as_reached_and_is_skipped(monkeypatch):
+    import rover_autonomy.mission_node as mn
+    monkeypatch.setattr(mn.time, "monotonic", lambda: 100.0)
+    node = explorer((1.0, 0.0, 0.0), (0.6, 0.0, 0.0))
+    MissionNode._check_explore_goal(node)
+    assert node.goal is None and node.result == (2, mn.GoalStatus.STATUS_SUCCEEDED)
+    assert node.reached and node.reached[0][:2] == [1.0, 0.0]
+
+
+def test_explore_goal_dropped_when_rover_gets_no_closer(monkeypatch):
+    import rover_autonomy.mission_node as mn
+    clock = [100.0]
+    monkeypatch.setattr(mn.time, "monotonic", lambda: clock[0])
+    node = explorer((5.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+    MissionNode._check_explore_goal(node)               # best distance 5.0 at t=100
+    node.pose = (0.1, 2.0, 0.0)                          # wandered sideways: no closer
+    clock[0] = 120.0
+    MissionNode._check_explore_goal(node)
+    assert node.goal is not None
+    clock[0] = 126.0
+    MissionNode._check_explore_goal(node)
+    assert node.goal is None and node.result == (2, mn.GoalStatus.STATUS_ABORTED)
+    assert node.actions == [("recover", "no progress to frontier")]

@@ -76,6 +76,16 @@ class DepthConfig:
     mark_height: float = 0.10      # m, z of output points in base_link
     expect_floor_range: float = 1.2   # m ahead: closer floor must be seen (0 disables)
     missing_min_pixels: int = 3       # per voxel, before missing floor counts as a drop
+    # A shiny floor mirrors the room: the reflection's depth lies below the floor
+    # and was marked as a drop at 0.4-1.1 m in front of the parked rover
+    # (2026-12-10). False keeps those returns as clearing evidence only.
+    mark_drops: bool = True
+    # View clearing: per azimuth bin, every cell up to the nearest return at or
+    # below obstacle_max (an obstacle, floor, or a mirror's floor crossing) is
+    # free, so a mark that is no longer seen is erased even where the floor
+    # itself returns no depth. Bins with no low return clear nothing.
+    clear_bin_deg: float = 2.0
+    clear_max_range: float = 3.0      # m from the camera
 
 
 def deproject(depth_m, fx, fy, cx, cy, step):
@@ -166,24 +176,95 @@ def free_rays(rays_base, z, origin_base, cfg):
     return _thin(p[:, :2], cfg.voxel)
 
 
-def process(depth_m, intrinsics, rotation, translation, cfg):
+def view_clear(points_base, origin_base, obstacles, cfg):
+    """(K, 2) xy endpoints, one per azimuth bin, of the free view in this frame.
+
+    points_base: every kept return in base_link. A return at or below
+    obstacle_max ends the free view at its horizontal distance; one below the
+    floor (a reflection) ends it where its ray crossed the floor. The endpoint
+    stops one voxel short of the nearest obstacle so the obstacle's own cell
+    is never cleared."""
+    p = np.asarray(points_base, float)
+    if not len(p) or cfg.clear_bin_deg <= 0:
+        return np.zeros((0, 2))
+    o = np.asarray(origin_base, float)
+    h = p[:, 2] + cfg.base_height
+    low = h <= cfg.obstacle_max
+    p, h = p[low], h[low]
+    ho = o[2] + cfg.base_height
+    with np.errstate(divide="ignore", invalid="ignore"):
+        s = np.where(h < 0.0, ho / (ho - h), 1.0)            # mirror: stop at the floor crossing
+    d = (p[:, :2] - o[:2]) * np.clip(np.nan_to_num(s), 0.0, 1.0)[:, None]
+    dist = np.hypot(d[:, 0], d[:, 1])
+    if not len(dist):
+        return np.zeros((0, 2))
+    az = np.arctan2(d[:, 1], d[:, 0])
+    width = math.radians(cfg.clear_bin_deg)
+    bins = np.floor(az / width).astype(np.int64)
+    uniq, inv = np.unique(bins, return_inverse=True)
+    reach = np.zeros(len(uniq))
+    np.maximum.at(reach, inv, dist)
+    if len(obstacles):
+        ob = np.asarray(obstacles, float) - o[:2]
+        ob_bins = np.floor(np.arctan2(ob[:, 1], ob[:, 0]) / width).astype(np.int64)
+        idx = np.searchsorted(uniq, ob_bins)
+        hit = (idx < len(uniq)) & (uniq[np.minimum(idx, len(uniq) - 1)] == ob_bins)
+        np.minimum.at(reach, idx[hit], np.hypot(ob[hit, 0], ob[hit, 1]) - cfg.voxel)
+    reach = np.minimum(reach, cfg.clear_max_range)
+    keep = reach > cfg.voxel
+    a = (uniq[keep] + 0.5) * width
+    return o[:2] + np.stack([np.cos(a), np.sin(a)], axis=1) * reach[keep, None]
+
+
+class Persistence:
+    """Keep an obstacle cell only when it was also seen in `need - 1` of the last
+    `frames - 1` frames, within one voxel (the rover moves ~2 cm per frame).
+    Single-frame stereo speckle on a shiny floor never reaches the costmap."""
+
+    def __init__(self, frames=3, need=2, voxel=0.05):
+        self.frames, self.need, self.voxel = frames, need, voxel
+        self.history = []
+
+    def update(self, xy):
+        xy = np.asarray(xy, float).reshape(-1, 2)
+        keys = np.floor(xy / self.voxel).astype(np.int64)
+        seen = [tuple(k) for k in keys]
+        if self.need <= 1:
+            out = xy
+        else:
+            count = np.zeros(len(keys), int)
+            for past in self.history:
+                count += np.array([any((kx + dx, ky + dy) in past for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+                                   for kx, ky in seen], dtype=int) if seen else np.zeros(0, int)
+            out = xy[count >= self.need - 1] if len(xy) else xy
+        self.history = (self.history + [set(seen)])[-(self.frames - 1):] if self.frames > 1 else []
+        return out
+
+
+def process(depth_m, intrinsics, rotation, translation, cfg, extra=None):
     """Depth image (metres, 0 = invalid) -> obstacles, drops, floor, stats.
 
     intrinsics: (fx, fy, cx, cy) of the full image; rotation (3, 3) and
-    translation (3,) take optical-frame points into base_link."""
+    translation (3,) take optical-frame points into base_link. A dict passed as
+    `extra` receives "points_base", every kept return, for view_clear."""
     fx, fy, cx, cy = intrinsics
     rays, z = deproject(depth_m, fx, fy, cx, cy, cfg.decimation)
     R, t = np.asarray(rotation, float), np.asarray(translation, float)
     pts = rays * z[:, None]
     rng = np.linalg.norm(pts, axis=1)
     keep = (z > 0) & (z >= cfg.min_range) & (rng <= cfg.max_range)     # min on optical depth, like min-Z
-    obstacles, drops, floor = classify(pts[keep] @ R.T + t, t, cfg)
+    points_base = pts[keep] @ R.T + t
+    obstacles, drops, floor = classify(points_base, t, cfg)
+    if not cfg.mark_drops:
+        drops = np.zeros((0, 2))
     gone = missing_floor(rays @ R.T, np.where(z > 0, rng, 0.0), t, cfg)
     free = free_rays(rays @ R.T, z, t, cfg)
     if len(free):
         floor = _thin(np.concatenate([floor.reshape(-1, 2), free]), cfg.voxel)
-    if len(gone):
+    if len(gone) and cfg.mark_drops:
         drops = _thin(np.concatenate([drops, gone]), cfg.voxel)
+    if extra is not None:
+        extra["points_base"] = points_base
     return obstacles, drops, floor, {
         "valid_fraction": round(float((z > 0).mean()) if len(z) else 0.0, 3),
         "obstacles": int(len(obstacles)), "drops": int(len(drops)), "floor": int(len(floor)),

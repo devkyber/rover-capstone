@@ -2,8 +2,13 @@ controller_server:
   ros__parameters:
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
-      desired_linear_vel: 0.15
-      lookahead_dist: 0.30
+      # Limited steering drives arcs down to ~0.65 m radius (rover_core/swerve.py
+      # limit_twist eases tighter ones). A 0.5 m lookahead asks for at most that
+      # curvature up to ~23 deg of heading error; past rotate_to_heading_min_angle
+      # it turns in place. 0.30 m and 0.13 rad turned in place for every 7.5 deg
+      # and the one-axis profile stopped between turn and drive (2026-12-10).
+      desired_linear_vel: 0.20
+      lookahead_dist: 0.50
       use_velocity_scaled_lookahead_dist: false
       min_approach_linear_velocity: 0.025
       approach_velocity_scaling_dist: 0.35
@@ -15,8 +20,8 @@ controller_server:
       use_cost_regulated_linear_velocity_scaling: true
       inflation_cost_scaling_factor: 3.0
       use_rotate_to_heading: true
-      rotate_to_heading_min_angle: 0.13
-      rotate_to_heading_angular_vel: 0.38
-      max_angular_accel: 0.8
+      rotate_to_heading_min_angle: 0.45
+      rotate_to_heading_angular_vel: 0.6
+      max_angular_accel: 1.5
       allow_reversing: false
       transform_tolerance: 0.25

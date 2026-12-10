@@ -65,7 +65,7 @@ and collision monitor also receive closer returns through `/scan_upright`.
 
 | Argument | Vehicle | `nav2.yaml` | Why |
 |---|---|---|---|
-| `axis_motion` | automatic for limited steering | false in standalone autonomy launch | The controller issues turn and translation phases compatible with the four wheel limits. The collision monitor checks both phases. |
+| `axis_motion` | automatic for limited steering | false in standalone autonomy launch | Regulated Pure Pursuit drives arcs; `escape` passes every command through `limit_twist` (`rover_core/swerve.py`) with the wheel limits from `drive.launch.py`, so an arc tighter than about 0.65 m radius is eased wider and a diagonal outside ±15° of the body axis or of sideways moves to the nearest reachable direction. Past 0.45 rad of heading error it turns in place. The drive applies the same limit to operator commands. Before 2026-12-10 the commands were split into separate turn and drive phases, which stopped the rover between them. |
 | `use_depth_costmap` | false | true | When true, the D455 supplies obstacle marks to both costmaps and Collision Monitor, clearing from `camera_link`. Off on the vehicle: on the reflective lab floor the marks did not clear and left no plannable floor (2026-12-09, 2026-12-10), and the low inverted mount sees almost no floor. |
 | `footprint_padding` | 0.02 | 0.02 | |
 | `local_inflation` / `global_inflation` | 0.45 / 0.5 m | 0.5 / 0.6 m | 0.5 / 0.6 left no plannable floor between the chair legs, cables and bags of the lab; 0.35 / 0.4 without padding scraped walls 63 times in the lab simulation |

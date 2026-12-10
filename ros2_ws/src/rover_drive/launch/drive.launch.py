@@ -25,7 +25,7 @@ from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
-from rover_drive.controller import steering_limits_required
+from rover_drive.controller import SwerveDrive, WheelConfig, steering_limits_required
 
 
 def generate_launch_description():
@@ -54,6 +54,13 @@ def generate_launch_description():
         modules = [[name, w["x"], w["y"], w["offset"]] for name, w in vehicle["wheels"].items()]
         wheel_model = {"wheel_geometry_json": ParameterValue(json.dumps(modules), value_type=str),
                        "wheel_radius": vehicle["wheel_radius"]}
+        # Steering intervals as the drive computes them, so autonomy sends only
+        # twists the wheels can reach (rover_core/swerve.py limit_twist).
+        limits = SwerveDrive([WheelConfig(name=n, **w) for n, w in vehicle["wheels"].items()],
+                             vehicle["wheel_radius"], vehicle.get("max_drive_raw", 135),
+                             steer_asymmetric_limits=True).geometry
+        autonomy_geometry["steer_geometry"] = json.dumps(
+            [[w.name, w.x, w.y, w.offset, w.steer_min, w.steer_max] for w in limits])
         navigation_scan = PythonExpression(
             ["'/scan_external' if '", use_lidar, "'.lower() in ('true', '1') else '/scan'"])
         if "footprint_half" in vehicle:
@@ -77,10 +84,10 @@ def generate_launch_description():
         DeclareLaunchArgument("use_autonomy", default_value="true"),
         DeclareLaunchArgument("axis_motion", default_value="true" if limited_steering else "false"),
         DeclareLaunchArgument("map", default_value=""),   # saved map: localise on it (docs/06)
-        # Off on the vehicle: D455 marks on the shiny lab floor never clear and fill the
-        # costmaps (2026-12-09 lethal start; 2026-12-10 no plannable floor once the camera
-        # was replugged). The camera still streams and records; pass true to test depth.
-        DeclareLaunchArgument("use_depth_costmap", default_value="false"),
+        # D455 in the costmaps. It was off after marks on the shiny lab floor never
+        # cleared (2026-12-09, 2026-12-10); back on with drops off, 2-of-3 frame
+        # persistence and view clearing (depth.yaml, depth_filter.view_clear).
+        DeclareLaunchArgument("use_depth_costmap", default_value="true"),
         # Cluttered lab (2026-12-09): with inflation 0.5/0.6 the chair legs, cables and
         # bags left no plannable floor ("start in lethal space"); 0.35/0.4 without
         # padding scraped walls 63 times in the lab simulation. 0.45/0.5 with 0.02

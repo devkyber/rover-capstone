@@ -15,7 +15,7 @@ import math
 import time
 
 from rover_core.swerve import (DEFAULT_STEERING_SEAM, Twist2D, UnreachableSteering,
-                              Wheel, contact_sign, wheel_commands)
+                              Wheel, contact_sign, limit_twist, wheel_commands)
 
 POS_TO_RAD = 2 * math.pi / 4096
 VEL_TO_RADS = 0.229 * 2 * math.pi / 60
@@ -167,6 +167,13 @@ class SwerveDrive:
         if twist.vx == twist.vy == twist.wz == 0.0:
             return self._hold_steering(measured)
         steer_rate = steer_rate or {}
+        if self.steer_asymmetric_limits:
+            # Every source (operator, autonomy, escape) gets the nearest reachable
+            # twist: an arc eased wider or a diagonal moved to the nearest crab
+            # direction, instead of all wheels held (rover_core/swerve.py limit_twist).
+            twist = limit_twist(twist, self.geometry)
+            if twist.vx == twist.vy == twist.wz == 0.0:
+                return self._hold_steering(measured)
         try:
             cmds = wheel_commands(twist, self.geometry, self.radius,
                                   previous=self._last_steer, inverted=inverted, axis=axis,
@@ -176,8 +183,7 @@ class SwerveDrive:
         except UnreachableSteering as exc:
             if not self.steer_asymmetric_limits:
                 raise
-            # Navigation's collision check was for the requested body twist.
-            # Hold all wheels rather than redirecting it into a different motion.
+            # Not expected after limit_twist; hold rather than guess a motion.
             self.steering_blocked = str(exc)
             return self._hold_steering(measured)
         self._holding = False

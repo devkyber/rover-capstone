@@ -141,3 +141,48 @@ def test_seam_hysteresis_at_steering_limit():
     cmds = wheel_commands(Twist2D(v * _m.cos(_m.radians(120)), v * _m.sin(_m.radians(120)), 0.0),
                           wheels, 0.05, previous=prev)
     assert all(abs(c.steer - _m.radians(-60)) < 1e-6 for c in cmds)
+
+
+D200 = [Wheel("FL", 0.13975, 0.121, 0.107, math.radians(-96), math.radians(15)),
+        Wheel("FR", 0.13975, -0.121, -0.107, math.radians(-15), math.radians(96)),
+        Wheel("RL", -0.13975, 0.121, 0.107, math.radians(-15), math.radians(96)),
+        Wheel("RR", -0.13975, -0.121, -0.107, math.radians(-96), math.radians(15))]
+
+
+def test_limit_twist_keeps_reachable_arcs_and_eases_tight_ones():
+    from rover_core.swerve import limit_twist, reachable
+    gentle = Twist2D(0.2, 0.0, 0.2)                      # 1 m radius
+    assert limit_twist(gentle, D200) == gentle
+    eased = limit_twist(Twist2D(0.2, 0.0, 0.8), D200)    # 0.25 m radius is in the gap
+    assert eased.vx == 0.2 and 0.0 < eased.wz < 0.8
+    assert reachable(eased, D200)
+    assert 0.55 < eased.vx / eased.wz < 0.8              # widest arc it allows, about 0.65 m
+    spin = Twist2D(0.0, 0.0, 0.6)
+    assert limit_twist(spin, D200) == spin               # turn in place stays
+
+
+def test_limit_twist_moves_a_diagonal_into_the_nearest_crab_direction():
+    from rover_core.swerve import limit_twist, reachable
+    out = limit_twist(Twist2D(0.2 * math.cos(math.radians(30)), 0.2 * math.sin(math.radians(30)), 0.0), D200)
+    angle = math.degrees(math.atan2(out.vy, out.vx))
+    assert 10.0 < angle < 15.0 and reachable(out, D200)
+    assert math.hypot(out.vx, out.vy) < 0.2              # projection, never faster
+    side = Twist2D(0.0, 0.2, 0.0)
+    assert limit_twist(side, D200) == side               # sideways is reachable
+
+
+def test_limit_twist_is_mirror_symmetric_for_flips():
+    from rover_core.swerve import limit_twist
+    a = limit_twist(Twist2D(0.2, 0.05, 0.7), D200)
+    b = limit_twist(Twist2D(0.2, -0.05, -0.7), D200)
+    assert math.isclose(a.vx, b.vx, abs_tol=1e-6) and math.isclose(a.vy, -b.vy, abs_tol=1e-6)
+    assert math.isclose(a.wz, -b.wz, abs_tol=1e-3)
+
+
+def test_limit_margin_keeps_straight_ahead_for_outward_only_steering():
+    from rover_core.swerve import limit_twist
+    d = math.radians
+    outward = [Wheel("FL", 0.14, 0.12, 0.1, d(-90), 0.0), Wheel("FR", 0.14, -0.12, -0.1, 0.0, d(90)),
+               Wheel("RL", -0.14, 0.12, 0.1, 0.0, d(90)), Wheel("RR", -0.14, -0.12, -0.1, d(-90), 0.0)]
+    ahead = Twist2D(0.2, 0.0, 0.0)
+    assert limit_twist(ahead, outward) == ahead

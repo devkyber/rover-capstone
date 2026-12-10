@@ -115,6 +115,30 @@ Same run, from the recording (`logs/runs/20261210-140950_boot`):
   path 33.1 m against 30.6 m from SLAM (includes slip in the door).
 - Startup steering alignment now retries a timeout twice before staying released.
 
+Changes after this analysis (2026-12-10, deployed; first exploration in progress):
+
+- Arcs and limited crab instead of separate turn and drive phases (docs/06,
+  `axis_motion` row). Commands in 40 s of exploration: 62 % arcs, 19 % turns in
+  place, 14 % straight, 5 % stopped. The Ø200 limits allow arcs of 0.65 m
+  radius or wider, crab within ±15° of forward and 84–96° sideways, and turns
+  about a point inside the body. A 45° diagonal is impossible: the tyres
+  would hit the body.
+- D455 back in the costmaps: drop marks off (`mark_drops`, mirror images on
+  the shiny floor), an obstacle must appear in 2 of 3 frames, and every frame
+  clears its view up to the nearest low return (`depth_filter.view_clear`).
+  Parked in the cleared lab: 16 % free with depth on, against 2 % before these
+  changes and 13 % with the LiDAR alone. Whether a shoe is marked in time is not
+  yet tested.
+- Escape now takes odometry as fresh by arrival time (stamp may be up to 1 s old).
+- The collision monitor's approach polygon is the swept box plus 2 cm, after
+  a corner hit a chair leg early in the first run with the smaller footprint.
+- Exploration drops a frontier goal that brings the rover no closer by 0.3 m in
+  25 s, and counts a frontier as reached within 0.5 m. In the first run the
+  rover spent 3 min on an unreachable 0.5 m frontier, wandering and turning in
+  place. That run reached 22.9 m from the start (60.4 m driven in 8 min) and
+  lost Wi-Fi there; it returned on the operator's HOME once the link came back.
+  Recording: `logs/runs/20261210-151147_boot` (copied to `logs/vehicle_runs/`).
+
 Open from these runs: Jetson load average 9–13 on 6 cores with the stack
 alone, so Nav2 misses its 10 Hz control rate; the D455 sees almost no floor
 from its low, inverted mount (1 % valid depth in the floor band), so its

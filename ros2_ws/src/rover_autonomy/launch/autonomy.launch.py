@@ -65,7 +65,7 @@ def _nodes(context):
     approach = config["collision_monitor"]["ros__parameters"]["FootprintApproach"]
     recovery_size = {"half_length": max(abs(x) for x, _ in footprint),
                      "half_width": max(abs(y) for _, y in footprint),
-                     "footprint_topic": approach["footprint_topic"]}
+                     "footprint_topic": approach.get("footprint_topic") or "/local_costmap/published_footprint"}
     slam = os.path.join(share, "config", "slam.yaml")
     depth = os.path.join(share, "config", "depth.yaml")
     axis_motion = IfCondition(LaunchConfiguration("axis_motion")).evaluate(context)
@@ -110,7 +110,8 @@ def _nodes(context):
         Node(package="rover_autonomy", executable="scan_upright", name="scan_upright", output="screen",
              remappings=[("/scan", LaunchConfiguration("scan_topic"))]),
         Node(package="rover_autonomy", executable="escape", name="escape", output="screen",
-             parameters=[recovery_size, {"axis_motion": axis_motion}]),
+             parameters=[recovery_size, {"axis_motion": axis_motion, "steer_geometry_json":
+                         LaunchConfiguration("steer_geometry").perform(context)}]),
         Node(package="rover_autonomy", executable="people", name="people", output="screen",
              condition=IfCondition(LaunchConfiguration("use_people"))),
         Node(package="rover_autonomy", executable="depth_obstacles", name="depth_obstacles",
@@ -137,5 +138,6 @@ def generate_launch_description():
         DeclareLaunchArgument("footprint_override", default_value=""),
         DeclareLaunchArgument("base_height_override", default_value=""),
         DeclareLaunchArgument("axis_motion", default_value="false"),
+        DeclareLaunchArgument("steer_geometry", default_value=""),   # drive.launch.py: limited steering
         OpaqueFunction(function=_nodes),
     ])

@@ -30,3 +30,10 @@ depth_obstacles:
                                    # Off on the vehicle (2026-12-09): with the lens 5 cm up, the shiny wood floor
                                    # 0.4-1.2 m ahead is seen at 2-7 deg and mostly returns no depth (140 false drops)
     missing_min_pixels: 3          # per 5 cm cell (scattered depth holes are ignored)
+    mark_drops: false              # shiny lab floor: mirror images read below the floor and were marked as
+                                   # drops 0.4-1.1 m ahead of the parked rover (2026-12-10). No drop detection
+                                   # on the vehicle until a floor that returns depth is tested.
+    clear_bin_deg: 2.0             # view clearing up to the nearest low return per bin (depth_filter.view_clear)
+    clear_max_range: 3.0           # m
+    persist_frames: 3              # an obstacle cell must be seen in persist_need of the last persist_frames
+    persist_need: 2

@@ -20,6 +20,7 @@ from std_msgs.msg import Bool, String
 import tf2_ros
 
 from rover_core.mission_command import normalize_mission_command
+from rover_core.swerve import Twist2D, Wheel, limit_twist
 
 from .mission_state import ACTIVE, drive_deadline
 from .escape import HEADINGS, choose_heading, free_distance, nearest_free, scan_change
@@ -40,6 +41,12 @@ class Escape(Node):
         super().__init__("escape")
         p = self.declare_parameter
         self.axis_motion = p("axis_motion", False).value
+        # [[name, x, y, offset, steer_min_rad, steer_max_rad], ...] from drive.launch.py.
+        # With it, limited steering drives arcs and crab directions it can reach
+        # (rover_core/swerve.py limit_twist); without it the old one-axis profile.
+        geometry = json.loads(p("steer_geometry_json", "").value or "[]")
+        self.steer_wheels = [Wheel(str(n), float(x), float(y), float(e), float(lo), float(hi))
+                             for n, x, y, e, lo, hi in geometry]
         self.half_len = p("half_length", 0.21).value
         self.half_wid = p("half_width", 0.26).value
         self.nominal_half = (self.half_len, self.half_wid)
@@ -54,6 +61,7 @@ class Escape(Node):
         self.timeout = p("timeout_s", 6.0).value
         self.cooldown = p("cooldown_s", 8.0).value
         self.sensor_timeout = p("sensor_timeout_s", 0.35).value
+        self.odom_stamp_age = p("odom_stamp_age_s", 1.0).value
         self.mission_timeout = p("mission_timeout_s", 1.5).value
         self.base = p("base_frame", "base_link").value
         self.tf = tf2_ros.Buffer()
@@ -173,7 +181,10 @@ class Escape(Node):
 
     def _on_odom(self, m):
         now = time.monotonic()
-        expiry = self._expiry(m.header.stamp, self.sensor_timeout, now)
+        # Fresh by arrival, with a looser bound on the stamp: under CPU load the
+        # estimator's messages arrived older than sensor_timeout_s although they never
+        # stopped, and escape stood down 1591 times in one run (2026-12-10).
+        expiry = now + self.sensor_timeout if self._expiry(m.header.stamp, self.odom_stamp_age, now) > now else -math.inf
         v = m.twist.twist
         pos = (m.pose.pose.position.x, m.pose.pose.position.y)
         if now >= expiry or not all(map(math.isfinite, (*pos, v.linear.x, v.linear.y, v.angular.z))):
@@ -324,11 +335,19 @@ class Escape(Node):
             return "mission heartbeat expired"
         return ""
 
+    def _limited(self, msg):
+        t = limit_twist(Twist2D(msg.linear.x, msg.linear.y, msg.angular.z), self.steer_wheels)
+        cmd = Twist()
+        cmd.linear.x, cmd.linear.y, cmd.angular.z = t.vx, t.vy, t.wz
+        return cmd
+
     def _on_requested(self, msg):
-        """Retain the drive or turn phase of the pure-pursuit command."""
+        """Make the pure-pursuit command reachable for limited steering."""
         x, y, yaw = msg.linear.x, msg.linear.y, msg.angular.z
         cmd = Twist()
-        if all(map(math.isfinite, (x, y, yaw))):
+        if self.steer_wheels and all(map(math.isfinite, (x, y, yaw))):
+            cmd = self._limited(msg)
+        elif all(map(math.isfinite, (x, y, yaw))):     # no steering model: one axis at a time
             if x and not y:
                 cmd.linear.x = x
             elif y and not x:
@@ -342,7 +361,9 @@ class Escape(Node):
             reason = self._blocked(time.monotonic())
             if not all(map(math.isfinite, (m.linear.x, m.linear.y, m.angular.z))):
                 reason = "invalid velocity"
-            if self.axis_motion and sum(bool(v) for v in (m.linear.x, m.linear.y, m.angular.z)) > 1:
+            if not reason and self.steer_wheels:
+                m = self._limited(m)          # the smoother's blend between two motions
+            elif self.axis_motion and sum(bool(v) for v in (m.linear.x, m.linear.y, m.angular.z)) > 1:
                 # Let the previous axis decay before passing the new one.
                 reason = reason or "changing motion axis"
             if moving(m) and reason != self.block_reason:

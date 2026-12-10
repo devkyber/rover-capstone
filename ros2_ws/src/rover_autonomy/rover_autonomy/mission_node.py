@@ -75,6 +75,17 @@ class MissionNode(Node):
         self.map_frame = p("map_frame", "map").value
         self.base_frame = p("base_frame", "base_link").value
         self.stall_s = p("stall_s", 40.0).value
+        # EXPLORE only. A frontier goal that brings the rover no closer by
+        # explore_progress_m within explore_progress_s is dropped (and blacklisted):
+        # an unreachable frontier planned through unknown space sent the rover down
+        # the corridor and round in circles for 3 min (2026-12-10). Within
+        # explore_reach_m the frontier counts as reached and the next one is chosen,
+        # without the slow final approach and turn to the goal heading.
+        self.explore_progress_s = p("explore_progress_s", 25.0).value
+        self.explore_progress_m = p("explore_progress_m", 0.3).value
+        self.explore_reach = p("explore_reach_m", 0.5).value
+        self.goal_best = (math.inf, time.monotonic())
+        self.reached = []                   # [x, y, until]: frontiers just reached, skipped a while
         self.low_cell_v = p("low_cell_v", 3.55).value
         self.low_soc = p("low_soc", 0.2).value
         self.battery_timeout = p("battery_timeout_s", 1.5).value
@@ -309,6 +320,7 @@ class MissionNode(Node):
         self.goal = (x, y, yaw)
         self.goal_handle = None
         self.progress = (time.monotonic(), self.pose)
+        self.goal_best = (math.inf, time.monotonic())
         fut = self.nav.send_goal_async(g)
         fut.add_done_callback(lambda f, s=seq: self._accepted(f, s))
         return True
@@ -362,6 +374,7 @@ class MissionNode(Node):
         if self.state in ("GOTO", "PATROL", "RETURN"):
             self._run_points()
         elif self.state == "EXPLORE":
+            self._check_explore_goal()
             self._run_explore()
         self._publish_status()
 
@@ -386,6 +399,29 @@ class MissionNode(Node):
         if time.monotonic() - t0 > self.stall_s:
             self.event(f"no progress for {self.stall_s:.0f} s: goal dropped")
             self.decide("recover", "stalled", goal=self.goal)
+            self._cancel_goal()
+            self.result = (self.goal_seq, GoalStatus.STATUS_ABORTED)
+
+    def _check_explore_goal(self):
+        """EXPLORE: frontier reached within explore_reach_m, or dropped when the
+        rover gets no closer to it (see explore_progress_s)."""
+        if self.goal is None or self.pose is None:
+            return
+        now = time.monotonic()
+        d = math.hypot(self.goal[0] - self.pose[0], self.goal[1] - self.pose[1])
+        if d <= self.explore_reach:
+            # Its cells may not be mapped yet; skip it for a while so it is not chosen again at once.
+            self.reached = [r for r in self.reached if r[2] > now] + [[self.goal[0], self.goal[1], now + 30.0]]
+            self._cancel_goal()
+            self.result = (self.goal_seq, GoalStatus.STATUS_SUCCEEDED)
+            return
+        best, since = self.goal_best
+        if d < best - self.explore_progress_m or best == math.inf:
+            self.goal_best = (d, now)
+        elif now - since > self.explore_progress_s:
+            self.event(f"frontier ({self.goal[0]:.1f}, {self.goal[1]:.1f}) no closer in "
+                       f"{self.explore_progress_s:.0f} s: dropped")
+            self.decide("recover", "no progress to frontier", goal=self.goal)
             self._cancel_goal()
             self.result = (self.goal_seq, GoalStatus.STATUS_ABORTED)
 
@@ -460,10 +496,12 @@ class MissionNode(Node):
         g, res, origin = self._grid()
         now = time.monotonic()
         active = [(b[0], b[1]) for b in self.blacklist if b[3] >= self.blacklist_max or b[2] > now]
+        active += [(r[0], r[1]) for r in self.reached if r[2] > now]
         self.frontiers = find_frontiers(g, res, origin, self.pose[:2], self.frontier_min_length,
                                         self.frontier_clearance, active)
         if not self.frontiers:
             waiting = [b for b in self.blacklist if b[3] < self.blacklist_max and b[2] > now]
+            waiting += [[r[0], r[1], r[2], 0] for r in self.reached if r[2] > now]
             if waiting:                              # blocked ones come back when they expire
                 self.no_frontier_ticks = 0
                 self.detail = f"explore: {len(waiting)} blocked frontier(s), retrying in {min(b[2] for b in waiting) - now:.0f} s"

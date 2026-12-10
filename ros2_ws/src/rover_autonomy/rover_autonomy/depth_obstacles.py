@@ -38,7 +38,7 @@ from tf2_ros import Buffer, StaticTransformBroadcaster, TransformException, Tran
 
 from rover_interfaces.msg import FlipState
 
-from .depth_filter import DepthConfig, deproject, process
+from .depth_filter import DepthConfig, Persistence, deproject, process, view_clear
 
 PREVIEW_PERIOD_S = 0.25
 PREVIEW_POINTS = 2400
@@ -92,6 +92,9 @@ class DepthObstacles(Node):
         self.error = ""
         self.pub_obs = self.create_publisher(point_cloud2.PointCloud2, "/depth/obstacles", 5)
         self.pub_floor = self.create_publisher(point_cloud2.PointCloud2, "/depth/floor", 5)
+        self.pub_clear = self.create_publisher(point_cloud2.PointCloud2, "/depth/clear", 5)
+        self.persist = Persistence(int(p("persist_frames", 3).value), int(p("persist_need", 2).value),
+                                   self.cfg.voxel)
         self.pub_preview = self.create_publisher(String, "/rover/depth_view", qos_profile_sensor_data)
         self.preview_at = -math.inf
         self.pub_status = self.create_publisher(String, "/rover/depth_status", 5)
@@ -139,12 +142,18 @@ class DepthObstacles(Node):
         tr = t.transform.translation
         rotation = _rot((r.w, r.x, r.y, r.z))
         origin = np.array([tr.x, tr.y, tr.z])
-        obs, drops, floor, self.stats = process(depth, self.info, rotation, origin, self.cfg)
+        extra = {}
+        obs, drops, floor, self.stats = process(depth, self.info, rotation, origin, self.cfg, extra)
+        raw = len(obs)
+        obs = self.persist.update(obs)
+        clear = view_clear(extra["points_base"], origin, obs, self.cfg)
+        self.stats.update(obstacles_raw=raw, obstacles=int(len(obs)), clear_bins=int(len(clear)))
         header = Header(stamp=msg.header.stamp, frame_id=self.base_frame)
         z = self.cfg.mark_height
-        marks = np.concatenate([obs, drops])
+        marks = np.concatenate([obs.reshape(-1, 2), drops.reshape(-1, 2)])
         self.pub_obs.publish(point_cloud2.create_cloud_xyz32(header, [(x, y, z) for x, y in marks]))
         self.pub_floor.publish(point_cloud2.create_cloud_xyz32(header, [(x, y, z) for x, y in floor]))
+        self.pub_clear.publish(point_cloud2.create_cloud_xyz32(header, [(x, y, z) for x, y in clear]))
         if now - self.preview_at >= PREVIEW_PERIOD_S and self.pub_preview.get_subscription_count():
             self._publish_preview(depth, rotation, origin, obs, drops)
             self.preview_at = now

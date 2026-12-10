@@ -101,17 +101,17 @@ class ControllerTest(unittest.TestCase):
         _, drive = d.step({n: 2048 for n in names}, False, steer_rate={n: 1.0 for n in names})
         self.assertEqual(set(drive.values()), {0})
 
-    def test_d200_inward_diagonal_is_stopped_and_lateral_stays_outward(self):
+    def test_d200_inward_diagonal_moves_to_reachable_crab_and_lateral_stays_outward(self):
         for inverted, axis in ((False, "roll"), (True, "roll"), (True, "pitch")):
             d = offset_drive()
             neutral = {w.name: w.steer_zero for w in d.wheels}
             d.set_startup_positions(neutral)
             for side in (-1, 1):
-                d.command(Twist2D(0.05, side * 0.087, 0))
+                d.command(Twist2D(0.05, side * 0.087, 0))     # 60 deg: in the inward gap
                 steer, spin = d.step(neutral, inverted, axis)
-                self.assertEqual(steer, neutral)
-                self.assertEqual(set(spin.values()), {0})
-                self.assertTrue(d.steering_blocked)
+                self.assertNotEqual(steer, neutral)           # moved to the nearest crab, not held
+                self.assertFalse(d.steering_blocked)
+                d.step(steer, inverted, axis)
                 d.command(Twist2D(0, side * 0.1, 0))
                 steer, spin = d.step(neutral, inverted, axis)
                 self.assertEqual(steer, {"FL": 1024, "FR": 3072, "RL": 3072, "RR": 1024})

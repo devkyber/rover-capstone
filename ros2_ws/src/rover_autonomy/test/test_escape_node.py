@@ -52,6 +52,32 @@ def test_axis_profile_drops_pursuit_arc_and_smoother_overlap(node):
     assert node.axis_requested.publish.call_args[0][0].angular.z == -0.2
 
 
+def test_limited_steering_passes_reachable_arcs_and_eases_tight_ones(node):
+    import json as _json
+    from rover_core.swerve import Wheel
+    node._end("switching control profile")
+    node.axis_motion = True
+    node.axis_requested = Mock()
+    d = math.radians
+    node.steer_wheels = [Wheel("FL", 0.13975, 0.121, 0.107, d(-96), d(15)),
+                         Wheel("FR", 0.13975, -0.121, -0.107, d(-15), d(96)),
+                         Wheel("RL", -0.13975, 0.121, 0.107, d(-15), d(96)),
+                         Wheel("RR", -0.13975, -0.121, -0.107, d(-96), d(15))]
+    arc = velocity()
+    arc.angular.z = 0.1                       # 1 m radius: reachable, passed as is
+    node._on_requested(arc)
+    out = node.axis_requested.publish.call_args[0][0]
+    assert out.linear.x == 0.1 and out.angular.z == 0.1
+    node._on_smoothed(arc)
+    sent = node.selected.publish.call_args[0][0]
+    assert sent.linear.x == 0.1 and sent.angular.z == 0.1
+    tight = velocity()
+    tight.angular.z = 0.5                     # 0.2 m radius: eased to the widest reachable arc
+    node._on_requested(tight)
+    out = node.axis_requested.publish.call_args[0][0]
+    assert out.linear.x == 0.1 and 0.0 < out.angular.z < 0.5
+
+
 def status(state):
     return String(data=json.dumps({"state": state}))
 

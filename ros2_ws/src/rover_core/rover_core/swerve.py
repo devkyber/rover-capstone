@@ -176,6 +176,84 @@ def wheel_commands(twist, wheels, radius, previous=None, inverted=False,
     return out
 
 
+# ── reachable twists ──────────────────────────────────────────────────────
+
+def _heading_fits(w, heading, margin):
+    # The margin never takes straight ahead away from a wheel that has it
+    # (outward-only steering has a limit at exactly 0).
+    lo = min(w.steer_min + margin, max(w.steer_min, 0.0))
+    hi = max(w.steer_max - margin, min(w.steer_max, 0.0))
+    return any(lo - 1e-9 <= h <= hi + 1e-9 for h in (heading, _wrap(heading + math.pi)))   # as wheel_commands
+
+
+def reachable(twist, wheels, margin=0.0, stop_eps=1e-4):
+    """True when every moving wheel can point along its velocity (either rolling
+    direction) inside its steering interval shrunk by `margin` rad."""
+    for w in wheels:
+        ux = twist.vx - twist.wz * w.y
+        uy = twist.vy + twist.wz * w.x
+        if math.hypot(ux, uy) >= stop_eps and not _heading_fits(w, math.atan2(uy, ux), margin):
+            return False
+    return True
+
+
+def limit_twist(twist, wheels, margin=0.0, steps=24):
+    """The reachable twist nearest to `twist` that never turns harder or moves faster.
+
+    Limited steering (Ø200: 96 deg outward, 15 deg inward) leaves three kinds of
+    motion: straight or crab within 15 deg of the body axis or of sideways, arcs
+    no tighter than about 0.65 m radius, and turns about a point inside the body
+    (in place). A twist outside them is mended here instead of being refused:
+
+    1. a travel direction in a gap (a 45 deg crab) moves to the nearest
+       reachable direction, at the speed's projection on it; past 75 deg the
+       translation is dropped;
+    2. a turn too tight for the speed is eased to the largest reachable
+       fraction of the asked yaw rate: the arc widens, it never tightens.
+
+    The base frame is used as given: the Ø200 limit set is mirror-symmetric
+    left/right and front/back, so a flip (vy, wz or vx, wz sign change) maps
+    reachable twists to reachable ones.
+    """
+    if reachable(twist, wheels, margin):
+        return twist
+    speed = math.hypot(twist.vx, twist.vy)
+    spin = Twist2D(0.0, 0.0, twist.wz)
+    if speed < 1e-4:
+        return spin if reachable(spin, wheels, margin) else Twist2D()
+    heading = math.atan2(twist.vy, twist.vx)
+    # Pure translation points every wheel the same way, so the reachable travel
+    # directions are intervals whose ends are steering limits (either rolling
+    # direction): the nearest one to `heading` is one of those ends.
+    ends = [heading] + [e + k for w in wheels for e in (w.steer_min, w.steer_max) for k in (0.0, math.pi)]
+    best = None
+    for a in ends:
+        off = abs(_wrap(a - heading))
+        if off <= math.radians(75.0) and reachable(Twist2D(math.cos(a), math.sin(a), 0.0), wheels, margin) \
+                and (best is None or off < best[0]):
+            best = (off, a)
+    if best is None:
+        return spin if reachable(spin, wheels, margin) else Twist2D()
+    v = speed * math.cos(best[0])
+    vx, vy = v * math.cos(best[1]), v * math.sin(best[1])
+
+    def fits(s):
+        return reachable(Twist2D(vx, vy, s * twist.wz), wheels, margin)
+
+    if fits(1.0):
+        return Twist2D(vx, vy, twist.wz)
+    lo, hi = 0.0, 1.0
+    for i in range(steps - 1, -1, -1):
+        if fits(i / steps):
+            lo = i / steps
+            break
+        hi = i / steps
+    for _ in range(12):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if fits(mid) else (lo, mid)
+    return Twist2D(vx, vy, lo * twist.wz)
+
+
 # ── odometry path ─────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)

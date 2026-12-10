@@ -228,7 +228,7 @@ local_costmap:
         # chair and foot ever seen boxed the rover in (2026-12-09 depth replay).
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: True
-        observation_sources: depth_marks depth_floor
+        observation_sources: depth_marks depth_floor depth_clear
         depth_marks:
           topic: /depth/obstacles
           sensor_frame: camera_link
@@ -251,6 +251,16 @@ local_costmap:
           max_obstacle_height: 0.5
           raytrace_max_range: 1.4        # depth_obstacles sends floor within 1.2 m only
           raytrace_min_range: 0.0
+        depth_clear:                     # free view up to the nearest low return (depth_filter.view_clear)
+          topic: /depth/clear
+          sensor_frame: camera_link
+          data_type: "PointCloud2"
+          marking: False
+          clearing: True
+          min_obstacle_height: 0.05
+          max_obstacle_height: 0.5
+          raytrace_max_range: 3.2
+          raytrace_min_range: 0.45       # the D455 sees nothing nearer (min-Z 0.4 m): keep marks there
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 5.0
@@ -298,7 +308,7 @@ global_costmap:
         # chair and foot ever seen boxed the rover in (2026-12-09 depth replay).
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: True
-        observation_sources: depth_marks depth_floor
+        observation_sources: depth_marks depth_floor depth_clear
         depth_marks:
           topic: /depth/obstacles
           sensor_frame: camera_link
@@ -321,6 +331,16 @@ global_costmap:
           max_obstacle_height: 0.5
           raytrace_max_range: 1.4        # depth_obstacles sends floor within 1.2 m only
           raytrace_min_range: 0.0
+        depth_clear:                     # free view up to the nearest low return (depth_filter.view_clear)
+          topic: /depth/clear
+          sensor_frame: camera_link
+          data_type: "PointCloud2"
+          marking: False
+          clearing: True
+          min_obstacle_height: 0.05
+          max_obstacle_height: 0.5
+          raytrace_max_range: 3.2
+          raytrace_min_range: 0.45       # the D455 sees nothing nearer (min-Z 0.4 m): keep marks there
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 4.0
@@ -394,7 +414,7 @@ velocity_smoother:
     smoothing_frequency: 20.0
     scale_velocities: true
     feedback: "OPEN_LOOP"
-    max_velocity: [0.15, 0.12, 0.6]
+    max_velocity: [0.20, 0.12, 0.6]
     min_velocity: [-0.10, -0.12, -0.6]
     max_accel: [0.4, 0.4, 1.5]
     max_decel: [-0.6, -0.6, -2.0]
@@ -422,7 +442,11 @@ collision_monitor:
     # Humble obtains the approach polygon from the local costmap, with its padding.
     FootprintApproach:
       type: "polygon"
-      footprint_topic: "/local_costmap/published_footprint"
+      # The swept box (rover.yaml footprint_half was 0.302 x 0.283) plus 2 cm, not the
+      # costmap footprint: planning uses the straight-tyre box so doors stay open, but a
+      # turn in place swings the tyres out and a corner hit a chair leg (2026-12-10).
+      footprint_topic: ""
+      points: [0.32, 0.30, 0.32, -0.30, -0.32, -0.30, -0.32, 0.30]
       action_type: "approach"
       time_before_collision: 1.2
       simulation_time_step: 0.1
