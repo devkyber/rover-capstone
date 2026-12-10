@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Measure the LiDAR and D455 mounts on the real rover while it is driven by hand.
+"""Measure the LiDAR and D455 mounts on the real rover while it drives (by hand or a mission).
 
   source /opt/ros/humble/setup.bash && source ~/rover-capstone/ros2_ws/install/setup.bash
-  python3 ~/rover-capstone/jetson/calibrate_mounts.py --seconds 90
+  OMP_NUM_THREADS=1 nice -n 19 python3 ~/rover-capstone/jetson/calibrate_mounts.py --seconds 90
+
+The ICP pass at the end is CPU-heavy; run it at low priority on one thread or it
+starves Nav2 (2026-12-10: action-server timeouts during a mission).
 
 Drive on a flat floor in a room with walls: some straight forward driving and
 a few turns on the spot. Read-only: it subscribes and prints, it commands
@@ -12,7 +15,8 @@ LiDAR (`rover_lidar/config/lidar.yaml`):
   Consecutive scans in the frame of /scan are matched with 2-D ICP. The wheel
   odometry (/odometry/local, chassis-frame twist) says how the chassis moved.
   The angle between the scan translation and the chassis translation is the
-  error in `angle_offset_deg`; the sign of the scan rotation against the
+  error in `angle_offset_deg`, and their length ratio the error in the
+  effective wheel radius (`rover_drive/config/rover.yaml`); the sign of the scan rotation against the
   chassis yaw says whether the scan is mirrored (sensor upside down: roll 180).
 IMU:
   The yaw rate from the estimator's odometry (IMU + wheels) is compared with
@@ -76,7 +80,9 @@ class Calib(Node):
     def on_scan(self, m):
         r = np.asarray(m.ranges, float)
         a = m.angle_min + np.arange(len(r)) * m.angle_increment
-        ok = np.isfinite(r) & (r > 0.15) & (r < 6.0)
+        # The Ø200 tyres reach the scan plane 0.21-0.28 m out and move with the
+        # sensor, which would pull ICP toward "no motion": keep only r > 0.35 m.
+        ok = np.isfinite(r) & (r > 0.35) & (r < 6.0)
         p = np.c_[r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])][::2]
         t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
         self.scans.append((t, p))
@@ -144,7 +150,7 @@ def main():
     print(f"got {len(n.scans)} scans, {len(n.odom)} odometry, {len(n.planes)} floor fits")
 
     od = np.array(n.odom) if n.odom else np.zeros((0, 4))
-    ang, rot = [], []
+    ang, rot, scale = [], [], []
     for (t0, p0), (t1, p1) in zip(n.scans[::10], n.scans[10::10]):      # 1 s apart
         sel = (od[:, 0] >= t0) & (od[:, 0] < t1)
         if sel.sum() < 5:
@@ -158,6 +164,7 @@ def main():
         dth = math.atan2(R[1, 0], R[0, 0])
         if math.hypot(vx, vy) * dt > 0.06 and abs(wz) < 0.08:
             ang.append(math.degrees(math.atan2(t[1], t[0]) - math.atan2(vy, vx)))
+            scale.append(float(np.hypot(*t)) / (math.hypot(vx, vy) * dt))
         if abs(wz) * dt > math.radians(10):
             rot.append(np.sign(dth) == np.sign(wz))
 
@@ -168,6 +175,10 @@ def main():
         print(f"  straight segments {len(a_)}: scan moves {med:+.1f} deg from chassis motion "
               f"(spread {np.percentile(a_, 25):+.1f}..{np.percentile(a_, 75):+.1f})")
         print(f"  -> angle_offset_deg should change by {-med:+.1f}")
+        sc = float(np.median(scale))
+        print(f"  scan distance / wheel-odometry distance = {sc:.3f} "
+              f"(spread {np.percentile(scale, 25):.3f}..{np.percentile(scale, 75):.3f})")
+        print(f"  -> effective wheel_radius = configured x {sc:.3f}")
     else:
         print("  no straight driving seen: drive forward 0.5 m or more")
     if rot:

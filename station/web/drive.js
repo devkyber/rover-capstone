@@ -4,8 +4,8 @@
 // controls (mouse or touch), and a gamepad. forward + is ahead; turn + is to
 // the right; side + is sideways to the right (crab, swerve chassis only).
 //
-// The rover keeps the last command it received (no timeout), so a released
-// key or a window that lost focus must really read as zero here.
+// The rover stops 0.5 s after the last command (teleop_timeout_s), but a
+// released key or a window that lost focus must still read as zero here.
 // Adapted from devkyber/Rover station/web/drive.js (pan/lift removed).
 
 import { clamp } from './util.js';

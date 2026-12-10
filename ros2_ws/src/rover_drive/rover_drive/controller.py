@@ -54,7 +54,7 @@ def effective_zero(zero, present):
 class SwerveDrive:
     """The last command stays in force until a new one or an E-STOP arrives.
 
-    There is no command timeout: a silent link keeps the last command.
+    This class has no command timeout; drive_node clears a silent source.
     """
 
     def __init__(self, wheels, radius, max_drive_raw, steer_hold_speed=0.0, steer_deadband_deg=0.0,

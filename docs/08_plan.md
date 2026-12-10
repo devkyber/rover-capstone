@@ -1,6 +1,6 @@
 # Plan and decisions
 
-As of 2026-12-02. Update this page when a decision is made or an open
+As of 2026-12-10. Update this page when a decision is made or an open
 question is answered.
 
 ## Baseline scope
@@ -31,13 +31,13 @@ Each step ends in something that can be run and checked on its own.
 | Step | Package / work | Result |
 |---|---|---|
 | 1 | `rover_core` swerve + flip (done, hardware-free) | Equations and classifier with tests |
-| 2 | `rover_drive` drive node (written) | Sync read/write of eight servos, `/rover/wheel_states` |
-| 3 | Swerve control, teleop priority, Station link (written) | Manual driving upright and inverted |
+| 2 | `rover_drive` drive node (run on the vehicle) | Sync read/write of eight servos, `/rover/wheel_states` |
+| 3 | Swerve control, teleop priority, Station link (run on the vehicle) | Manual driving upright and inverted |
 | 4 | `rover_imu` (written, not yet run on the sensor) | `/imu/mpu/data_raw`, `/imu/mpu/mag` |
 | 5 | `rover_estimation` node: swerve wheel update, flip state, TF (written, simulation-tested only) | `/odometry/local`, `/rover/flip_state` |
 | 6 | D455, LiDAR drivers, `pico_battery`, `scout_bridge`, recorder | All sensors recorded in one bag |
 | 7 | SLAM Toolbox (configured, simulation-tested); VO not started | Map, relocalization after a flip |
-| 8 | Nav2 (MPPI Omni) + `mission_node` (written, simulation-tested); geometry assessor not started | Autonomous go-to-goal, exploration and patrol with avoidance; not yet through a flip |
+| 8 | Nav2 + `mission_node`: explore and go-to run on the vehicle with LiDAR only (see below); geometry assessor not started | Autonomous go-to-goal, exploration and patrol with avoidance; not yet through a flip |
 | 8a | `rover_sim` software-in-the-loop (written) | The vehicle code against simulated servos, IMU, LiDAR and battery, with scored scenarios |
 
 ## Decisions taken
@@ -54,7 +54,8 @@ Each step ends in something that can be run and checked on its own.
 | Autonomy | Layered, fixed message contracts, pluggable assessors |
 | Recording | rosbag2 MCAP + zstd per run, Scout raw files, manifest |
 | Compute | New Jetson Orin Nano Super board, old vehicle's NVMe SSD moved over ([03](03_setup.md#moving-the-old-ssd-to-the-new-jetson)) |
-| DYNAMIXEL IDs | Drive 1–4; steering FL 7, FR 8, RL 6, RR 5 ([02](02_hardware.md#dynamixel-bus)) |
+| DYNAMIXEL IDs | Drive FL 3, FR 4, RL 2, RR 1; steering FL 7, FR 8, RL 6, RR 5 (`rover_drive/config/rover.yaml`) |
+| Command loss | drive_node stops the wheels when operator commands stop for `teleop_timeout_s`, as it already did for autonomy ([06](06_autonomy.md)) |
 
 ## Open decisions
 
@@ -62,13 +63,29 @@ Each step ends in something that can be run and checked on its own.
 |---|---|
 | Flip axis: roll (about x) or pitch (about y)? | Sign table and `base_link` rotation; code supports both |
 | Extend our ESKF or use `robot_localization`? | Recommended: extend the ESKF (see [05](05_estimation.md#why-our-own-eskf-and-not-robot_localization)) |
-| Drive servo ID for each corner (1–4) | Driver parameter file; wrong mapping drives the wrong wheel |
 | Steering servo model, gearing, backlash, range | Steering limits, encoder-to-wheel conversion, rail voltage |
 | Is the IMU a genuine MPU-9250? (`WHO_AM_I` 0x71) | 0x70 means no magnetometer |
 | Breakout supply: 3.3 V direct or 5 V regulator | Which header pin feeds it |
 | Visual odometry: Isaac ROS Visual SLAM or RTAB-Map | CPU/GPU load and Humble support on the Orin Nano |
-| Stop wheels when commands stop arriving (Jetson side) | Recommended for Layer 0 safety; not yet confirmed |
 | Autonomy differentiator | On hold |
+
+## Vehicle runs with Ø200 wheels (2026-12-10)
+
+LiDAR only; the D455 was unplugged during these runs. Mission telemetry and
+`jetson/calibrate_mounts.py` output, not a repeated trial:
+
+| Run | Result |
+|---|---|
+| EXPLORE from home | 20.2 m² mapped in 1 min 42 s, 0 failures, then home reached 3 cm from the start |
+| GOTO (1.2, 2.2) | Reached |
+| HOME from (1.2, 2.2) | First request failed 3 times (controller "collision ahead" beside an obstacle, Nav2 action-server timeouts while the calibration tool loaded the CPU); a second request reached home 9 cm from the start |
+| Mount calibration while driving | LiDAR not mirrored, angle offset −1.4° (18 straight segments, within noise); IMU yaw sign agrees with the scan; scan / wheel distance 1.039 (spread 0.96–1.17), not yet applied to `wheel_radius` |
+
+Open from these runs: Jetson load average 9–13 on 6 cores with the stack
+alone, so Nav2 misses its 10 Hz control rate; the D455 sees almost no floor
+from its low, inverted mount (1 % valid depth in the floor band), so its
+height and tilt cannot be fitted at rest; steering zero has not been
+rechecked after the wheel change.
 
 ## Research review and fixes (2026-12-10)
 

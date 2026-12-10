@@ -37,8 +37,10 @@ controller / behaviours → /cmd_vel_nav → velocity_smoother → /cmd_vel_smoo
 
 The recovery output is also recorded on `/cmd_vel/escape`. The drive subscribes
 to the collision monitor output and teleop. At Layer 0 the last teleop input has
-priority for one second. Autonomy must refresh its final command within the
-`nav_timeout_s` set in `rover_drive/config/rover.yaml`. A timeout requests zero
+priority for one second. Autonomy must refresh its final command within
+`nav_timeout_s`, and the operator within `teleop_timeout_s`, both set in
+`rover_drive/config/rover.yaml`; the Station repeats a held input at 20 Hz, so a
+dropped Wi-Fi link stops the rover. A timeout requests zero
 wheel rates and holds the measured steering angles. A motor-bus read or write
 failure closes both command readers, attempts zero velocity and torque-off
 on each ID, and retries bus setup. After setup the drive accepts fresh commands. An active mission pauses on a

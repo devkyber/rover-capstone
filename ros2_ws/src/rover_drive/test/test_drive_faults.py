@@ -171,9 +171,11 @@ def test_nav_expiry_and_estop_require_fresh_commands(drive):
     drive._cycle()
     assert not any(velocities(drive))
     drive._cmd_subs[0].callback(forward())
-    drive.drive._stamp -= drive.nav_timeout_s + 2
     drive._cycle()
     assert drive._source == "teleop" and any(velocities(drive))
+    drive.drive._stamp -= drive.teleop_timeout_s
+    drive._cycle()
+    assert drive._source == "teleop_timeout" and not any(velocities(drive))
 
 
 def test_startup_hold_failure_never_enables_torque(drive, monkeypatch):

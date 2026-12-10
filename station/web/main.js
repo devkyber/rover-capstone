@@ -999,8 +999,8 @@ $('theme').addEventListener('click', () => setTheme(document.documentElement.dat
 
 // ── timers ───────────────────────────────────────────────────────────
 
-// Drive commands, 20 a second. The rover keeps the last command it got
-// (no timeout): releasing input sends zero, E-STOP always stops.
+// Drive commands, 20 a second. The rover stops when they stop arriving
+// (teleop_timeout_s); releasing input sends zero, E-STOP always stops.
 setInterval(() => {
   jumperPanel.tick(link.connected && fresh(), latest);
   if (!canDrive) return;

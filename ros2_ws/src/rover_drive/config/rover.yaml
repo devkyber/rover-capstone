@@ -7,6 +7,7 @@ drive:
     rate_hz: 50.0
     teleop_priority_s: 1.0      # s; operator input blocks autonomy this long
     nav_timeout_s: 0.35         # s since the last collision-monitored autonomy command
+    teleop_timeout_s: 0.5       # s since the last operator command (Station sends 20 Hz while held)
     wheel_radius: 0.100         # m: nominal Ø200; check effective rolling radius on the assembled rover
     steer_asymmetric_limits: true    # Ø200 steering range, independent of the calibrated rolling radius
     align_steering_on_startup: true

@@ -13,8 +13,9 @@ Publishes
 
   /rover/estop      std_msgs/Bool        true: zero speed, ignore commands until released
 
-Autonomy must refresh its command. Manual commands retain the operator's link-loss
-policy. A bus disconnect or E-STOP discards both sources. Flip only selects signs and frames.
+Both sources must refresh their command: autonomy within nav_timeout_s, the
+operator within teleop_timeout_s (the Station sends 20 Hz while an input is held),
+so a lost Wi-Fi link stops the wheels. A bus disconnect or E-STOP discards both sources. Flip only selects signs and frames.
 """
 import signal
 import json
@@ -58,8 +59,11 @@ class DriveNode(Node):
         self.align_steering_on_startup = p("align_steering_on_startup", False).value
         self.teleop_priority_s = p("teleop_priority_s", 1.0).value
         self.nav_timeout_s = p("nav_timeout_s", 0.35).value
-        if not math.isfinite(self.nav_timeout_s) or self.nav_timeout_s <= 0:
-            raise ValueError("nav_timeout_s must be positive and finite")
+        self.teleop_timeout_s = p("teleop_timeout_s", 0.5).value
+        for name in ("nav_timeout_s", "teleop_timeout_s"):
+            value = getattr(self, name)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be positive and finite")
         wheels = []
         for n in NAMES:
             q = f"wheels.{n}."
@@ -325,9 +329,10 @@ class DriveNode(Node):
                 if not self._bring_up():
                     self.get_logger().warn(f"drive not ready: {self.error}", throttle_duration_sec=10)
             return
-        if self._source == "nav" and self.drive.command_age() >= self.nav_timeout_s:
+        timeout = {"nav": self.nav_timeout_s, "teleop": self.teleop_timeout_s}.get(self._source)
+        if timeout is not None and self.drive.command_age() >= timeout:
             self.drive.clear_command()
-            self._source = "nav_timeout"
+            self._source = f"{self._source}_timeout"
         try:
             state = self.bus.read_state()
             if state is None:

@@ -21,8 +21,9 @@ The page sends drive 20 times a second even at rest; only non-zero commands
 and the first zero after them are published, so a Station that is merely
 open does not block autonomy (drive_node gives teleop priority for 1 s).
 Map, path and mission state: station_autonomy.py.
-The last command stays in force; there is no timeout and a disconnect does
-not stop the wheels. Releasing every input sends zero; E-STOP always stops.
+drive_node stops the wheels when no command arrives for teleop_timeout_s, so a
+dropped link or a frozen page stops the rover. Releasing every input sends
+zero; E-STOP always stops.
 """
 import signal
 import collections
@@ -462,7 +463,7 @@ class StationLink(Node):
         finally:
             with self._lock:
                 self._stations.discard(ws)
-            self.event("Station control disconnected (last command kept)")
+            self.event("Station control disconnected")
 
     def destroy_node(self):
         self._server.shutdown()
