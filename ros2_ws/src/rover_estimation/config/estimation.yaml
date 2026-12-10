@@ -1,0 +1,16 @@
+# Estimator node settings. Filter noise and gates live in
+# rover_estimation/estimator.py (EstimatorConfig); wheel geometry, wheel
+# radius and flip axis are read from rover_drive/config/rover.yaml.
+estimator:
+  ros__parameters:
+    # MPU-9250 mounting in chassis_link: roll, pitch, yaw (deg) that turn the
+    # sensor axes into chassis axes, and the sensor position (m).
+    # Mounted (operator, 2026-12-09): printed +Y forward, +X to the right,
+    # chip up, so the sensor is turned -90 deg about z.
+    imu_rpy_deg: [0.0, 0.0, -90.0]
+    imu_position: [0.0, 0.0, 0.0]    # PLACEHOLDER: measure on the chassis
+    use_mag: false                    # needs a hard/soft-iron calibration first
+    publish_tf: true                  # odom -> base_link -> chassis_link
+    odom_frame: odom
+    base_frame: base_link
+    chassis_frame: chassis_link

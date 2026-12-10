@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>rover_core</name>
+  <version>0.1.0</version>
+  <description>Hardware-free swerve kinematics and flip state for the capstone Rover.</description>
+  <maintainer email="devkyber@users.noreply.github.com">devkyber</maintainer>
+  <license>Proprietary</license>
+  <test_depend>python3-pytest</test_depend>
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

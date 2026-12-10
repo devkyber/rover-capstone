@@ -1,0 +1,79 @@
+# Drive parameters for the capstone chassis. This file owns these values.
+# PLACEHOLDER marks a value not yet measured on the vehicle.
+drive:
+  ros__parameters:
+    port: /dev/u2d2
+    baud: 4500000
+    rate_hz: 50.0
+    teleop_priority_s: 1.0      # s; operator input blocks autonomy this long
+    nav_timeout_s: 0.35         # s since the last collision-monitored autonomy command
+    wheel_radius: 0.100         # m: nominal Ø200; check effective rolling radius on the assembled rover
+    steer_asymmetric_limits: true    # Ø200 steering range, independent of the calibrated rolling radius
+    align_steering_on_startup: true
+    footprint_half: [0.302, 0.283] # m, provisional Ø200 swept half length and half width from the USD model
+    max_drive_raw: 135          # Goal Velocity limit, 0.229 rpm/count (XH430 default)
+    steer_hold_speed: 0.02      # m/s per wheel: below it the steering holds (rover_core/swerve.py)
+    steer_deadband_deg: 6.0     # heading changes smaller than this are driven by projection, not steered
+    current_lsb_amp: 0.00134    # XH430; check the steering model's current unit
+    steer_profile_velocity: 150 # 0.229 rpm/count
+    steer_profile_accel: 40     # 214.577 rev/min^2 per count
+    flip_axis: roll             # roll or pitch; open question (docs/08)
+    # Corner: drive id, steering id, pivot position in chassis_link (x forward, y left),
+    # signs and straight-ahead zero. Steering ids from the 2026-12-08 sketch,
+    # drive ids from the 2026-12-09 sketch (FL 3, FR 4, RL 2, RR 1).
+    wheels:
+      # Common outward and inward command limits for all four wheels.
+      FL: {drive_id: 3, steer_id: 7, x: 0.13975, y: 0.121, drive_sign: 1, steer_sign: 1, steer_zero: 2048, steer_limit_deg: 96.0, steer_inward_limit_deg: 15.0, offset: 0.107}
+      FR: {drive_id: 4, steer_id: 8, x: 0.13975, y: -0.121, drive_sign: -1, steer_sign: 1, steer_zero: 2048, steer_limit_deg: 96.0, steer_inward_limit_deg: 15.0, offset: -0.107}
+      RL: {drive_id: 2, steer_id: 6, x: -0.13975, y: 0.121, drive_sign: 1, steer_sign: 1, steer_zero: 2048, steer_limit_deg: 96.0, steer_inward_limit_deg: 15.0, offset: 0.107}
+      RR: {drive_id: 1, steer_id: 5, x: -0.13975, y: -0.121, drive_sign: -1, steer_sign: 1, steer_zero: 2048, steer_limit_deg: 96.0, steer_inward_limit_deg: 15.0, offset: -0.107}
+    # drive_sign checked one wheel at a time with dxl_direction_test on the lifted
+    # chassis (2026-12-09): left +1, right -1, as on the old chassis.
+    # x, y: steering axes, wheelbase 279.5 mm x track 242 mm (measured 2026-12-08),
+    # centred on chassis_link. drive_sign: right side mirrored as on the old chassis.
+    # offset: tyre contact 107 mm outboard of the steering axis along the axle
+    # (measured 2026-12-09); +left at steer 0, so left wheels +, right wheels -.
+    # steer_zero 2048: steering servos centred with `dxl_check --center` (2026-12-08)
+    # and the wheels mounted straight ahead in that position. Re-check after assembly.
+    # steer_sign +1 on all corners: checked with dxl_direction_test --steer-only
+    # (2026-12-09), positive Goal Position turned every wheel's front left.
+
+station_link:
+  ros__parameters:
+    port: 8000                  # old Station protocol port
+    max_yaw_rate: 1.0           # rad/s at full turn stick
+    telemetry_hz: 50.0          # Station redraw/plot rate; ~1.5 kB JSON per message
+    battery_low_v: 21.0         # 6S, 3.5 V per cell: Station LOW BATTERY warning
+
+video_link:
+  ros__parameters:
+    video_port: 8001            # station/web/video.js VIDEO_PORT
+    camera_topic: /camera/camera/color/image_raw
+    video_width: 640            # D455 colour profile too (drive.launch.py); 1280x800 is its full sensor.
+    video_height: 480           # 640x480 15 fps since 2026-12-09: frees CPU for autonomy on the Orin Nano
+    camera_fps: 15              # D455 colour rate
+    video_fps: 15               # encoded rate (<= camera_fps)
+    video_kbps: 1200            # x264 software encode (the Orin Nano has no encoder)
+    video_rotate_180: true      # D455 mounted upside down (depth.yaml mount roll 180); Station view only,
+                                # the recorded colour topic stays as the sensor gives it
+    video_root: ~/rover-capstone/logs/video  # RECORD with no run open
+
+run_recorder:
+  ros__parameters:
+    log_root: ~/rover-capstone/logs/runs   # one folder per run (rosbag2 MCAP + config + videos)
+    start_on_boot: true                    # the runtime starts a "boot" run by itself
+
+clip_recorder:
+  ros__parameters:
+    pre_s: 30.0                 # s of camera data kept before a trigger (in memory)
+    post_s: 10.0                # s after it
+    depth_hz: 5.0               # D455 depth thinned to this rate (0.6 MB a frame)
+    color_hz: 2.0               # D455 colour (640x480 RGB, 0.9 MB a frame)
+    min_gap_s: 60.0             # at most one automatic clip a minute
+    video_root: ~/rover-capstone/logs/clips   # when no run is recording
+
+pico_battery:
+  ros__parameters:
+    port: /dev/pico
+    shunt_ohm: 0.002
+    cells: 6

@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<script>
+  // Report page loads and JavaScript errors to station.py's terminal.
+  (function () {
+    const send = (kind, text) => {
+      try { navigator.sendBeacon('/client-log', JSON.stringify({ kind, text })); } catch (e) {}
+    };
+    window.addEventListener('error', e => send('error',
+      `${e.message} at ${(e.filename || '').split('/').pop()}:${e.lineno}:${e.colno}`));
+    window.addEventListener('unhandledrejection', e => send('error', 'promise: ' + (e.reason?.stack || e.reason)));
+    window.addEventListener('load', () => send('load', navigator.userAgent));
+  })();
+</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Rover Station</title>
+<link rel="stylesheet" href="station.css" onerror="setTimeout(() => location.reload(), 1000)">
+</head>
+<body>
+<a class="skip-link" href="#dashboard">Skip to dashboard</a>
+
+<div id="battery-alert" class="battery-alert warn" role="alert" aria-live="assertive" hidden></div>
+<header class="toolbar">
+  <h1>Rover Capstone Station</h1>
+  <span class="spacer"></span>
+
+  <label for="rover-address">ROVER</label>
+  <input id="rover-address" type="text" spellcheck="false" autocomplete="off"
+         placeholder="192.168.0.200" aria-label="Rover address">
+  <button id="connect" type="button">CONNECT</button>
+  <span id="link-label" class="status-text" role="status">DISCONNECTED</span>
+
+  <select id="station-view" aria-label="Station view" hidden>
+    <option value="dashboard">Dashboard + control</option>
+    <option value="monitor">Monitor only</option>
+    <option value="ground">Ground station</option>
+    <option value="control">Controller only</option>
+  </select>
+
+  <span class="divider dashboard-tool"></span>
+
+  <label for="run-tag" class="dashboard-tool">RUN</label>
+  <input id="run-tag" class="dashboard-tool" type="text" value="drive" spellcheck="false" autocomplete="off"
+         aria-label="Name for the next log">
+  <button id="new-run" class="dashboard-tool" type="button"
+          title="Rover closes the current log, starts a new one with this name, and re-aligns. Keep the rover still for 5 s.">NEW RUN</button>
+  <button id="stop-log" class="dashboard-tool" type="button" title="Rover closes the current log and keeps running.">STOP LOG</button>
+  <span id="log-label" class="status-text dashboard-tool">NOT LOGGING</span>
+
+  <span class="divider dashboard-tool"></span>
+
+  <button id="reset-view" class="dashboard-tool" type="button"
+          title="Clear the plots, path and statistics on this page. The rover and its log are not touched.">RESET</button>
+  <button id="theme" type="button" aria-label="Switch between dark and light">&#9728;</button>
+</header>
+
+<p id="mode-note" class="mode-note" role="status" hidden></p>
+
+<section class="mission" aria-label="Mission status">
+  <div id="clock" class="mission-cell">KST --:--:--</div>
+  <div id="run-time" class="mission-cell muted">T+ --:--.-</div>
+  <div id="state-chip" class="chip idle">OFFLINE</div>
+  <div id="tlm-rate" class="mission-cell muted">TLM -- Hz</div>
+  <div id="rtt" class="mission-cell muted">LINK -- ms</div>
+  <div id="video-rate" class="mission-cell muted">VIDEO -- fps</div>
+  <div id="battery" class="mission-cell muted">BAT -- V · -- A</div>
+</section>
+
+<main id="dashboard" tabindex="-1">
+  <div class="row-top" id="camera-row">
+    <section class="panel camera" id="camera-panel">
+      <div class="panel-head" id="camera-head">
+        <h2>CAMERA</h2>
+        <span id="video-info" class="head-note"></span>
+        <button id="depth-toggle" type="button" class="small" aria-pressed="false">3D DEPTH</button>
+        <label class="camera-size">Size<select id="camera-size" aria-label="Camera size" title="Camera size within the dashboard"><option value="50">50%</option><option value="75">75%</option><option value="100" selected>100%</option></select></label>
+        <button id="camera-expand" type="button" class="small" aria-expanded="false">EXPAND</button>
+        <button id="fullscreen" type="button" class="small">FULL SCREEN</button>
+        <button id="camera-estop" type="button" class="small" hidden disabled>E-STOP</button>
+      </div>
+      <div class="video-wrap" id="video-wrap">
+        <canvas id="video" width="1920" height="1080"></canvas>
+        <canvas id="depth-cloud" aria-label="Live D455 3D depth points. Drag to orbit and scroll to zoom." hidden></canvas>
+        <div id="depth-overlay" hidden>
+          <span id="depth-info">Waiting for D455 depth</span>
+          <span><b class="depth-obstacle">●</b> Obstacle <b class="depth-drop">●</b> Drop</span>
+        </div>
+        <div id="video-banner" class="banner"><span id="video-banner-message">Not connected to the rover</span></div>
+        <div id="video-recording" class="video-recording" role="group" aria-label="Video recording">
+          <button type="button" data-video-start disabled>RECORD</button>
+          <button type="button" data-video-stop disabled>STOP &amp; SAVE</button>
+          <span data-video-status role="status" aria-live="polite">VIDEO REC UNAVAILABLE</span>
+        </div>
+        <div class="hud" id="video-hud">
+          <span id="hud-pose-quality" class="pose-warning" hidden>DEGRADED ESTIMATE</span>
+          <span><b id="hud-speed">0.00</b> m/s</span>
+          <span>yaw <b id="hud-yaw">+0.0</b>&deg;</span>
+          <span>roll <b id="hud-roll">+0.0</b>&deg;</span>
+          <span>pitch <b id="hud-pitch">+0.0</b>&deg;</span>
+          <span>fwd/turn/side <b id="hud-cmd">+0.00 / +0.00 / +0.00</b></span>
+        </div>
+        <button id="exit-fullscreen" type="button" class="camera-exit" aria-label="Exit camera fullscreen" hidden>EXIT FULL SCREEN</button>
+      </div>
+    </section>
+
+      <section class="panel attitude">
+        <div class="panel-head"><h2>ATTITUDE</h2><span id="attitude-quality" class="head-note">Rear view</span></div>
+        <div class="canvas-box"><canvas id="attitude"></canvas></div>
+        <div class="readout">
+          <span>ROLL <b id="att-roll">+0.0&deg;</b></span>
+          <span>PITCH <b id="att-pitch">+0.0&deg;</b></span>
+          <span>YAW <b id="att-yaw">+0.0&deg;</b></span>
+        </div>
+      </section>
+
+    <section class="panel path">
+      <div class="panel-head"><h2>PATH · 2D</h2><span id="path-scale" class="head-note">Waiting for telemetry</span></div>
+      <div class="canvas-box"><canvas id="path" aria-label="Local rover path, start direction X up and Y left, metres"></canvas></div>
+      <div class="readout path-position">
+        <span id="path-position-status" class="path-position-status">LOCAL POSITION · UNAVAILABLE</span>
+        <span>X <b id="pos-x">--</b> m</span>
+        <span>Y <b id="pos-y">--</b> m</span>
+        <span class="path-distance">FROM START <b id="pos-r">--</b> m</span>
+      </div>
+    </section>
+  </div>
+
+  <div class="autonomy-row" id="autonomy-row" hidden>
+    <section class="panel map" id="map-panel" aria-label="Map and autonomy">
+      <div class="panel-head">
+        <h2>MAP · AUTONOMY</h2><span id="map-note" class="head-note">click: go to</span>
+        <label class="map-truth" title="Simulation only: true walls, people and true pose (outline)"><input id="map-truth" type="checkbox" checked> TRUTH</label>
+        <button id="map-fit" type="button" class="small">FIT</button>
+      </div>
+      <div class="map-body">
+        <div class="canvas-box map-box"><canvas id="map" aria-label="SLAM map, x right, y up, metres. Click to send a goal."></canvas></div>
+        <div class="mission-side">
+          <div class="mission-head"><span id="mission-chip" class="chip idle">NO AUTONOMY</span></div>
+          <p id="mission-detail" class="mission-detail">Mission manager not running</p>
+          <div class="mission-buttons" role="group" aria-label="Missions">
+            <button id="m-explore" type="button" title="Map everything reachable, then return home">EXPLORE</button>
+            <button id="m-home" type="button" title="Return to the start pose">HOME</button>
+            <button id="m-goto" type="button" title="Click the map to send one goal">GO TO</button>
+            <button id="m-patrol" type="button" title="Click the map to add waypoints, then START PATROL">PATROL</button>
+            <button id="m-patrol-start" type="button" hidden>START PATROL (0)</button>
+            <button id="m-patrol-clear" type="button" hidden>CLEAR POINTS</button>
+            <button id="m-pause" type="button">PAUSE</button>
+            <button id="m-cancel" type="button">CANCEL</button>
+          </div>
+          <label class="mission-loop"><input id="m-loop" type="checkbox" checked> loop patrol</label>
+          <dl class="kv mission-kv">
+            <div><dt>MAPPED</dt><dd id="m-area">--</dd></div>
+            <div><dt>GOALS OK / FAIL</dt><dd id="m-goals">--</dd></div>
+            <div><dt>MISSION TIME</dt><dd id="m-elapsed">--</dd></div>
+          </dl>
+          <dl id="m-sim" class="kv mission-kv" hidden>
+            <div><dt>SIM CONTACTS</dt><dd id="m-contacts">--</dd></div>
+            <div><dt>POSE ERROR</dt><dd id="m-poserr">--</dd></div>
+            <div><dt>MIN CLEARANCE</dt><dd id="m-clear">--</dd></div>
+            <div><dt>DRIVEN</dt><dd id="m-dist">--</dd></div>
+          </dl>
+          <pre id="mission-events" class="mission-events" aria-label="Mission events"></pre>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="workspace-row">
+    <section id="operation-panel" class="panel operation" aria-label="Operation controls">
+      <div class="panel-head operation-title"><h2>OPERATION</h2><span class="head-note">Drive · Scout</span></div>
+      <section class="operation-section drive">
+        <div class="panel-head"><h2>DRIVE</h2><span id="gamepad-label" class="head-note">keyboard</span></div>
+        <div class="drive-body">
+          <div id="pad" class="pad" aria-label="Drive pad: drag to drive"><div id="pad-dot" class="pad-dot"></div></div>
+          <div class="drive-side">
+            <label for="speed-limit">SPEED LIMIT <b id="speed-limit-value">50%</b></label>
+            <input id="speed-limit" type="range" min="10" max="100" step="5" value="50" title="Up/Down: change speed limit by 5% per press. W A S D: drive.">
+            <button id="inverted" type="button" title="Manual flip mapping until the IMU estimate runs">INVERTED: OFF</button>
+            <button id="estop" type="button" class="estop">E-STOP</button>
+            <p id="drive-hint" class="hint">WASD drive · Q/E sideways<br>↑↓ speed<br>Space E-STOP</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="jumper-panel" class="operation-section jumper" aria-label="Scout 1 controls">
+        <div class="panel-head">
+          <h2>SCOUT 1</h2>
+          <span id="jumper-state" class="chip idle">OFF</span>
+          <span id="jumper-capture-badge" class="capture-badge" title="Raw capture status; individual sensor health and file finalization are separate">CAPTURE --</span>
+        </div>
+        <p id="jumper-device" class="scout-device">Not configured</p>
+        <div class="jumper-actions" role="group" aria-label="Scout independent commands">
+          <button id="jumper-latch" type="button" title="Move J5 to LOCK; motor output is unchanged" disabled>LOCK</button>
+          <button id="jumper-prepare" type="button" title="Move J5 to PULL; motor output is unchanged" disabled>PULL</button>
+          <button id="jumper-launch" type="button" title="Move J5 to LAUNCH (110°); motor output is unchanged" disabled>LAUNCH</button>
+          <button id="jumper-compress" type="button" title="Start forward rotation; servo output is unchanged" disabled>COMPRESS</button>
+          <button id="jumper-decompress" type="button" title="Start reverse rotation at the same duty; servo output is unchanged" disabled>DECOMPRESS</button>
+          <button id="jumper-stop" type="button" title="Stop either rotation direction; keep the J5 servo output" disabled>STOP ROTATION</button>
+          <button id="jumper-estop" type="button" title="Turn this Scout's motor and servo outputs off" disabled>E-STOP</button>
+        </div>
+        <details class="jumper-details">
+          <summary>Status / setup</summary>
+          <div class="jumper-detail-body operation-detail-body">
+            <p class="jumper-connection"><span id="jumper-address">--</span> · <span id="jumper-owner">No controller</span></p>
+            <p id="jumper-note" class="jumper-note" role="status">Jumper connection is not enabled</p>
+            <dl class="jumper-readings">
+              <div><dt>Battery</dt><dd id="jumper-battery">--</dd></div>
+              <div><dt>Encoder / progress</dt><dd id="jumper-encoder">--</dd></div>
+              <div><dt>Compression result</dt><dd id="jumper-cycle">--</dd></div>
+              <div><dt>API / outputs</dt><dd id="jumper-health">--</dd></div>
+            </dl>
+            <div class="jumper-sensors">
+              <article><h3>ICM-45605</h3><pre id="jumper-icm">No samples</pre></article>
+              <article><h3>ADXL375</h3><pre id="jumper-adxl">No samples</pre></article>
+              <article><h3>MMC5983MA · raw magnetic field</h3><pre id="jumper-mag">No samples</pre></article>
+            </div>
+            <p class="hint">Magnetometer readings are raw counts, not a heading.</p>
+            <p id="jumper-capture" class="jumper-record">Capture: --</p>
+            <pre id="jumper-counters" class="jumper-record">Counts / loss: --</pre>
+            <pre id="jumper-events" class="jumper-record" aria-label="Jumper recent events"></pre>
+            <fieldset id="jumper-settings">
+              <legend>Optional settings</legend>
+              <p class="hint">J5 position servo · LOCK 70° · PULL 170° · LAUNCH 110° (requires the Scout firmware update). Shaft angles are not measured.</p>
+              <div class="jumper-profile-grid">
+                <label>Servo model / source<input id="jumper-servo_model" type="text" size="1" maxlength="80" autocomplete="off"></label>
+                <label>Motor direction<select id="jumper-motor_direction"><option value="">Unset</option><option value="1">+1</option><option value="-1">−1</option></select></label>
+                <label>Encoder sign<select id="jumper-encoder_sign"><option value="">Unset</option><option value="1">+1</option><option value="-1">−1</option></select></label>
+                <label>Motor duty (%)<input id="jumper-motor_duty_pct" type="number" min="1" max="100" step="1"></label>
+              </div>
+              <p class="hint">No count target, timer or stall stop. ACK confirms command handling and output state; it does not measure mechanism movement.</p>
+              <button id="jumper-configure" type="button" disabled>APPLY SETTINGS</button>
+            </fieldset>
+          </div>
+        </details>
+      </section>
+    </section>
+    <div class="telemetry-column">
+      <section class="panel plots">
+        <div class="panel-head">
+          <h2>PLOTS</h2>
+          <div id="plot-toggles" class="toggles"></div>
+          <span id="plots-pose-quality" class="pose-warning" hidden>Pose estimates: motion missing</span>
+          <span class="head-note">last 30 s, up to 4 at once</span>
+        </div>
+        <div id="plot-row" class="plot-row"><p class="empty">Plots start when the rover is connected. Type its address at the top and press CONNECT.</p></div>
+      </section>
+
+      <div class="row-bottom">
+        <section class="panel health">
+          <div class="panel-head"><h2>HEALTH</h2><span id="h-temp" class="head-note"></span></div>
+          <dl class="kv chips">
+            <div><dt>LINK</dt><dd><span id="h-link" class="chip idle">OFF</span></dd></div>
+            <div><dt>CONTROL</dt><dd><span id="h-control" class="chip idle">--</span></dd></div>
+            <div><dt>MOTORS</dt><dd><span id="h-motors" class="chip idle">--</span></dd></div>
+            <div><dt>IMU</dt><dd><span id="h-imu" class="chip idle">--</span></dd></div>
+            <div><dt>CAMERA</dt><dd><span id="h-camera" class="chip idle">--</span></dd></div>
+            <div><dt>LOOP</dt><dd><span id="h-loop" class="chip idle">--</span></dd></div>
+            <div><dt>PICO</dt><dd><span id="h-servos" class="chip idle">--</span></dd></div>
+            <div><dt>BATTERY</dt><dd><span id="h-battery" class="chip idle">--</span></dd></div>
+          </dl>
+        </section>
+
+        <section class="panel stats">
+          <div class="panel-head">
+            <h2>DRIVE STATS</h2>
+            <button id="zero-battery" type="button" class="small"
+                    title="Set the rover's count of battery charge used back to zero, e.g. after fitting a fresh battery.">ZERO mAh</button>
+          </div>
+          <dl class="kv">
+            <div class="hero"><dt>DISTANCE</dt><dd id="st-distance">0.00 m</dd></div>
+            <div><dt>MOVING TIME</dt><dd id="st-moving">0.0 s</dd></div>
+            <div><dt>MAX SPEED</dt><dd id="st-speed">0.00 m/s</dd></div>
+            <div><dt>MAX CURRENT</dt><dd id="st-current">0.00 A</dd></div>
+            <div><dt>MAX TILT</dt><dd id="st-tilt">0.0&deg;</dd></div>
+            <div><dt>BATTERY DRAW</dt><dd id="st-battery">--</dd></div>
+            <div><dt>BATTERY USED</dt><dd id="st-mah">--</dd></div>
+          </dl>
+        </section>
+
+        <details class="panel filter diagnostic">
+          <summary class="panel-head"><h2>FILTER CHECK</h2><span class="head-note">NIS, last 3 s</span></summary>
+          <div class="diagnostic-body">
+          <table class="nis">
+            <thead><tr><th>update</th><th>mean</th><th>target</th><th>ratio</th><th></th></tr></thead>
+            <tbody id="nis"><tr><td colspan="5" class="muted">waiting for the rover</td></tr></tbody>
+          </table>
+          <p class="hint">ratio = mean / target. Outside 0.33 to 3, check the model, timing and noise settings. It does not measure accuracy.</p>
+          </div>
+        </details>
+
+        <details class="panel log diagnostic">
+          <summary class="panel-head"><h2>TELEMETRY / SYSTEM LOG</h2></summary>
+          <div class="diagnostic-body">
+          <pre id="log-header" class="log-header"></pre>
+          <div id="log" class="log-body" tabindex="0" aria-label="Telemetry and system log"></div>
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+</main>
+
+
+<!-- If any script file fails to download, load the page again. It happens:
+     the browser cancels downloads -- even from localhost -- when Windows
+     reports a network change, e.g. the Jetson's USB-C network adapter
+     reconnecting. A mistake in the code does not trigger this, only a
+     failed download, so it cannot loop on a bug. -->
+<script type="module" src="main.js" onerror="setTimeout(() => location.reload(), 1000)"></script>
+
+</body>
+</html>

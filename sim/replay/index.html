@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rover autonomy replay</title>
+<meta name="claude:search" content="A 3D replay viewer for a swerve-drive rover's simulated autonomy runs and rigid-body flip physics. Scrub a timeline to watch the rover drive, map rooms with LiDAR, plan paths around people and land upside down off a ledge. Dark studio scene with glowing scan points, a timeline scale and live readouts, like a robotics lab demo or digital-twin playback.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a lab instrument replaying what the rover did, calm and exact.
+   IDEA: an oscilloscope-like playback deck under a lit model of the run.
+   PICTURE: the rover in its world, full bleed, LiDAR hits glowing as it drives.
+   COLOUR and TYPE: night graphite, aluminium readouts, one orange pointer; Geist.
+   LAYOUT: scene fills the screen, title and scenes top-left, readouts right, scale below. */
+:root{color-scheme:dark;--bg:#0d1014;--panel:rgba(18,21,26,.82);--line:rgba(233,234,236,.14);--ink:#e9eaec;--dim:#9aa1ab;--acc:#ff4f00;--cyan:#5fe3ff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 Geist,system-ui,sans-serif;overflow:hidden}
+#scene{position:fixed;inset:0}
+#scene canvas{display:block;width:100%;height:100%}
+.panel{position:fixed;background:var(--panel);border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+#top{left:16px;top:16px;padding:14px 16px;max-width:min(420px,calc(100vw - 32px))}
+h1{font-size:20px;font-weight:600;margin:0 0 2px;line-height:1.15}
+#sub{color:var(--dim);font-size:13px;margin:0 0 10px}
+#scenes{display:flex;flex-wrap:wrap;gap:6px}
+#scenes button,.seg button,#play{font:inherit;font-size:13px;color:var(--ink);background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:8px;padding:7px 10px;min-height:36px;cursor:pointer}
+#scenes button[aria-pressed=true],.seg button[aria-pressed=true]{border-color:var(--acc);color:#fff;background:rgba(255,79,0,.16)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#read{right:16px;top:16px;padding:12px 14px;width:230px}
+.row{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:13px}
+.row b{font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.row span{color:var(--dim)}
+#flip b{color:var(--cyan)}
+#events{margin-top:8px;border-top:1px solid var(--line);padding-top:8px;font-size:12px;color:var(--dim);max-height:120px;overflow:hidden}
+#events div{padding:2px 0}
+#events div:first-child{color:var(--ink)}
+#deck{left:16px;right:16px;bottom:16px;padding:10px 14px 12px}
+#deckTop{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#time{font-variant-numeric:tabular-nums;font-size:22px;font-weight:500;min-width:150px}
+#time small{color:var(--dim);font-size:13px}
+#play{width:44px;height:36px;font-size:15px}
+.seg{display:flex;gap:4px}
+.seg button{padding:6px 9px}
+#spacer{flex:1}
+#scale{position:relative;height:34px;margin-top:8px}
+#scale canvas{position:absolute;inset:0;width:100%;height:100%}
+#scrub{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;margin:0}
+#result{font-size:12px;color:var(--dim)}
+#result .pass{color:#7be495}#result .fail{color:#ff8a65}
+#loading{position:fixed;inset:0;display:grid;place-items:center;color:var(--dim);pointer-events:none;font-size:14px}
+#legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--dim);margin-top:8px}
+#legend i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+@media(max-width:760px){#read{top:auto;bottom:150px;right:16px;width:auto;left:16px}#events{display:none}#top{right:16px}#time{font-size:18px;min-width:120px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<div id="loading">Loading replay…</div>
+
+<section class="panel" id="top">
+  <h1>Rover autonomy replay</h1>
+  <p id="sub">Simulated runs of the capstone rover's own ROS 2 stack, and MuJoCo flip physics.</p>
+  <div id="scenes" role="group" aria-label="Replay"></div>
+  <div id="legend">
+    <span><i style="background:#f2f4f7"></i>true track</span>
+    <span><i style="background:#ff4f00"></i>SLAM estimate</span>
+    <span><i style="background:#7be495"></i>Nav2 plan</span>
+    <span><i style="background:#5fe3ff"></i>LiDAR hits</span>
+  </div>
+</section>
+
+<aside class="panel" id="read" aria-live="polite">
+  <div class="row"><span>Speed</span><b id="rSpeed">–</b></div>
+  <div class="row" id="flip"><span>Flip state</span><b id="rFlip">–</b></div>
+  <div class="row"><span>SLAM error</span><b id="rErr">–</b></div>
+  <div class="row"><span>Battery</span><b id="rBatt">–</b></div>
+  <div class="row"><span>Distance</span><b id="rDist">–</b></div>
+  <div id="result"></div>
+  <div id="events"></div>
+</aside>
+
+<section class="panel" id="deck">
+  <div id="deckTop">
+    <button id="play" aria-label="Play or pause">▶</button>
+    <div id="time">0.0 s <small>/ 0 s</small></div>
+    <div class="seg" id="speeds" role="group" aria-label="Playback speed"></div>
+    <div id="spacer"></div>
+    <div class="seg" id="cams" role="group" aria-label="Camera"></div>
+    <div class="seg" id="layers" role="group" aria-label="Layers"></div>
+  </div>
+  <div id="scale"><canvas id="scaleCv"></canvas><input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Timeline"></div>
+</section>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+{
+const $ = id => document.getElementById(id);
+const SCENES = await fetch('data/scenes.json', {cache: 'no-cache'}).then(r => r.json());
+
+// ── renderer, scene, light ──────────────────────────────────────────
+const host = $('scene');
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+host.appendChild(renderer.domElement);
+THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d1014);
+scene.fog = new THREE.Fog(0x0d1014, 14, 40);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const camera = new THREE.PerspectiveCamera(45, 1, 0.02, 200);
+camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.49;
+scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x1a1d22, 0.55));
+const sun = new THREE.DirectionalLight(0xfff4e8, 1.25);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004;
+Object.assign(sun.shadow.camera, {left: -9, right: 9, top: 9, bottom: -9, near: 0.5, far: 40});
+scene.add(sun, sun.target);
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.6, 0.45, 0.92);
+composer.addPass(bloom); composer.addPass(new OutputPass());
+
+// ── materials ───────────────────────────────────────────────────────
+const M = {
+  floor: new THREE.MeshStandardMaterial({color: 0x1b2027, roughness: 0.92, metalness: 0}),
+  wall: new THREE.MeshStandardMaterial({color: 0x9aa2ad, roughness: 0.8}),
+  wallTop: new THREE.MeshStandardMaterial({color: 0xff4f00, roughness: 0.5, emissive: 0x3a1200}),
+  box: new THREE.MeshStandardMaterial({color: 0x56606c, roughness: 0.65, metalness: 0.1}),
+  low: new THREE.MeshStandardMaterial({color: 0xf2b33d, roughness: 0.5, emissive: 0x2a1a00}),
+  pit: new THREE.MeshStandardMaterial({color: 0x050607, roughness: 1}),
+  slab: new THREE.MeshStandardMaterial({color: 0x3a4049, roughness: 0.9}),
+  body: new THREE.MeshStandardMaterial({color: 0x2a2f36, roughness: 0.35, metalness: 0.6}),
+  deck: new THREE.MeshStandardMaterial({color: 0x7d8590, roughness: 0.5, metalness: 0.5}),
+  tyre: new THREE.MeshStandardMaterial({color: 0x15171a, roughness: 0.9}),
+  hub: new THREE.MeshStandardMaterial({color: 0xff4f00, roughness: 0.35, metalness: 0.4}),
+  servo: new THREE.MeshStandardMaterial({color: 0x0f1113, roughness: 0.5, metalness: 0.2}),
+  lidar: new THREE.MeshStandardMaterial({color: 0x101214, roughness: 0.25, metalness: 0.7}),
+  glow: new THREE.MeshBasicMaterial({color: 0x5fe3ff}),
+  person: new THREE.MeshStandardMaterial({color: 0xe8e1d6, roughness: 0.7}),
+};
+
+// ── rover model ─────────────────────────────────────────────────────
+function buildRover(geo, body = [0.34, 0.30, 0.07], r = 0.055, w = 0.04) {
+  const g = new THREE.Group(), modules = [], wheels = [];
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(...body), M.body);
+  plate.castShadow = plate.receiveShadow = true; g.add(plate);
+  for (const s of [1, -1]) {                         // both faces carry a deck: the chassis is symmetric
+    const d = new THREE.Mesh(new THREE.BoxGeometry(body[0] * 0.8, body[1] * 0.7, 0.004), M.deck);
+    d.position.z = s * (body[2] / 2 + 0.002); d.castShadow = true; g.add(d);
+  }
+  const puck = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.03, 40), M.lidar);
+  puck.rotation.x = Math.PI / 2; puck.position.z = body[2] / 2 + 0.017; puck.castShadow = true; g.add(puck);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.003, 8, 48), M.glow);
+  ring.position.z = body[2] / 2 + 0.02; g.add(ring);
+  const cam = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.124, 0.029), M.lidar);
+  cam.position.set(body[0] / 2 + 0.02, 0, 0); cam.castShadow = true; g.add(cam);
+  for (const y of [-0.0475, 0.0475]) {
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.007, 20), M.glow);
+    lens.position.set(body[0] / 2 + 0.034, y, 0); lens.rotation.y = Math.PI / 2; g.add(lens);
+  }
+  for (const [x, y, off] of geo) {
+    const mod = new THREE.Group(); mod.position.set(x, y, 0);
+    const sv = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.046, 0.05), M.servo);
+    sv.castShadow = true; mod.add(sv);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.02, Math.abs(off), 0.012), M.deck);
+    arm.position.y = off / 2; mod.add(arm);
+    const wh = new THREE.Group(); wh.position.y = off;
+    const tyre = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w, 48), M.tyre);
+    tyre.castShadow = true; wh.add(tyre);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.45, r * 0.45, w + 0.004, 6), M.hub);
+    wh.add(hub);
+    mod.add(wh); g.add(mod); modules.push(mod); wheels.push(wh);
+  }
+  return {g, modules, wheels};
+}
+
+// ── world ───────────────────────────────────────────────────────────
+let world = new THREE.Group(); scene.add(world);
+const WALL_H = 0.9;                                    // cut-away height so the rooms read from above
+function boxMesh(cx, cy, w, h, yaw, height, mat, z0 = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, height), mat);
+  m.position.set(cx, cy, z0 + height / 2); m.rotation.z = yaw;
+  m.castShadow = m.receiveShadow = true; return m;
+}
+function buildWorld(W, extent) {
+  scene.remove(world); world = new THREE.Group(); scene.add(world);
+  const fl = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), M.floor);
+  fl.receiveShadow = true; world.add(fl);
+  const grid = new THREE.GridHelper(80, 160, 0x2b323b, 0x20262e);
+  grid.rotation.x = Math.PI / 2; grid.position.z = 0.001; world.add(grid);
+  for (const [x1, y1, x2, y2] of W.walls || []) {
+    const L = Math.hypot(x2 - x1, y2 - y1), a = Math.atan2(y2 - y1, x2 - x1);
+    world.add(boxMesh((x1 + x2) / 2, (y1 + y2) / 2, L + 0.08, 0.08, a, WALL_H, M.wall));
+    const cap = boxMesh((x1 + x2) / 2, (y1 + y2) / 2, L + 0.08, 0.082, a, 0.012, M.wallTop, WALL_H);
+    cap.castShadow = false; world.add(cap);
+  }
+  for (const b of W.boxes || []) world.add(boxMesh(b[0], b[1], b[2], b[3], b[4], 0.75, M.box));
+  for (const [x, y, r] of W.posts || []) {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1.2, 32), M.box);
+    p.rotation.x = Math.PI / 2; p.position.set(x, y, 0.6); p.castShadow = true; world.add(p);
+  }
+  for (const b of W.low || []) world.add(boxMesh(b[0], b[1], b[2], b[3], b[4], b[5], M.low));
+  for (const b of W.drops || []) {
+    const pit = new THREE.Mesh(new THREE.PlaneGeometry(b[2], b[3]), M.pit);
+    pit.position.set(b[0], b[1], 0.003); pit.rotation.z = b[4]; world.add(pit);
+    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(b[2], b[3])),
+      new THREE.LineBasicMaterial({color: 0xf2b33d}));
+    edge.position.copy(pit.position); edge.position.z = 0.006; edge.rotation.z = b[4]; world.add(edge);
+  }
+  for (const p of W.platforms || []) {
+    world.add(boxMesh(p[0], p[1], p[2], p[3], 0, p[4], M.slab));
+    world.add(boxMesh(p[0] + p[2] / 2, p[1], 0.01, p[3], 0, 0.01, M.wallTop, p[4]));   // lit edge
+  }
+}
+
+// ── dynamic layers ──────────────────────────────────────────────────
+const MAXP = 4000;
+const scanGeo = new THREE.BufferGeometry();
+scanGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAXP * 3), 3));
+const scanPts = new THREE.Points(scanGeo, new THREE.PointsMaterial({color: 0x5fe3ff, size: 0.06, transparent: true, opacity: 0.95, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending}));
+scanPts.renderOrder = 10;   // hits lie on the simulator's zero-width walls, inside the drawn ones
+scene.add(scanPts);
+function line(color, width = 1, opacity = 1) {
+  const l = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({color, transparent: opacity < 1, opacity}));
+  l.frustumCulled = false; scene.add(l); return l;
+}
+const trail = line(0xf2f4f7, 1, 0.85), slamTrail = line(0xff4f00, 1, 0.95), plan = line(0x7be495);
+const mapPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({transparent: true, depthWrite: false}));
+mapPlane.position.z = 0.004; scene.add(mapPlane);
+let people = [];
+const show = {map: true, scan: true, plan: true};
+
+// ── state ───────────────────────────────────────────────────────────
+let R = null, rover = null, T = 0, dur = 1, playing = false, speed = 4, camMode = 'chase', kind = 'mission', run = null;
+const texCache = new Map();
+function setLine(l, pts) { l.geometry.dispose(); l.geometry = new THREE.BufferGeometry().setFromPoints(pts); }
+function idx(arr, t) { let lo = 0, hi = arr.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (arr[m] <= t) lo = m; else hi = m - 1; } return lo; }
+const fmt = (v, d = 2) => v == null ? '–' : v.toFixed(d);
+
+async function load(sc) {
+  $('loading').style.display = 'grid'; $('loading').textContent = 'Loading ' + sc.label + '…';
+  const res = await fetch('data/' + sc.file, {cache: 'no-cache'});
+  const total = +res.headers.get('content-length') || 0, reader = res.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) { const {done, value} = await reader.read(); if (done) break; parts.push(value); got += value.length;
+    $('loading').textContent = `Loading ${sc.label}… ${(got / 1e6).toFixed(1)} MB`; }
+  const data = JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()));
+  $('loading').style.display = 'none';
+  if (rover) scene.remove(rover.g);
+  people.forEach(p => scene.remove(p)); people = []; texCache.clear();
+  kind = sc.kind; T = 0;
+  if (kind === 'physics') {
+    run = data.runs[sc.run]; R = null;
+    const h = run.height_m;
+    buildWorld({platforms: [[-5, 0, 10, 20, h]]});
+    rover = buildRover(run.wheel_xy.map(([x, y]) => [x, Math.sign(y) * 0.121, Math.sign(y) * (Math.abs(y) - 0.121)]), run.body, run.wheel_radius, run.wheel_width);
+    dur = run.frames.t.at(-1);
+    [trail, slamTrail, plan].forEach(l => setLine(l, []));
+    mapPlane.visible = false; scanPts.visible = false;
+    setResult(`MuJoCo ${data.mujoco}: ${h.toFixed(2)} m step at ${run.speed_mps} m/s, ${run.approach_deg}° approach → lands <b>${run.face.toLowerCase()}</b>`);
+  } else {
+    R = data; run = null;
+    buildWorld(R.world);
+    rover = buildRover(R.meta.wheel_geo);
+    dur = R.frames.t.at(-1);
+    const f = R.frames, pts = [], spts = [];
+    for (let i = 0; i < f.t.length; i += 3) { pts.push(new THREE.Vector3(f.x[i], f.y[i], 0.01)); if (f.sx[i] != null) spts.push(new THREE.Vector3(f.sx[i], f.sy[i], 0.015)); }
+    R.trailPts = pts; R.slamPts = spts;
+    for (const p of f.people[0] || []) {
+      const m = new THREE.Mesh(new THREE.CapsuleGeometry(p[2] * 0.8, 1.2, 6, 16), M.person);
+      m.rotation.x = Math.PI / 2; m.castShadow = true; scene.add(m); people.push(m);
+    }
+    const r = R.meta.result;
+    setResult(r ? `${r.world}:${r.scenario} · <span class="${r.success ? 'pass' : 'fail'}">${r.success ? 'pass' : 'fail'}</span> · source ${r.source_sha}` : '');
+    const ex = R.world.walls.flat(); const xs = ex.filter((_, i) => i % 2 === 0), ys = ex.filter((_, i) => i % 2);
+    R.center = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, 0);
+    R.span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  }
+  scene.add(rover.g);
+  $('scrub').value = 0; drawScale(); placeCamera(true); update();
+}
+function setResult(html) { $('result').innerHTML = html; }
+
+// ── per-frame update ────────────────────────────────────────────────
+const q = new THREE.Quaternion(), qYaw = new THREE.Quaternion(), qFlip = new THREE.Quaternion(), X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
+function update() {
+  if (kind === 'physics') {
+    const f = run.frames, i = idx(f.t, T), j = Math.min(i + 1, f.t.length - 1), a = f.t[j] > f.t[i] ? (T - f.t[i]) / (f.t[j] - f.t[i]) : 0;
+    const p0 = f.pos[i], p1 = f.pos[j];
+    rover.g.position.set(p0[0] + (p1[0] - p0[0]) * a, p0[1] + (p1[1] - p0[1]) * a, p0[2] + (p1[2] - p0[2]) * a);
+    const [w0, x0, y0, z0] = f.quat[i], [w1, x1, y1, z1] = f.quat[j];
+    rover.g.quaternion.set(x0, y0, z0, w0).slerp(new THREE.Quaternion(x1, y1, z1, w1), a);
+    rover.wheels.forEach((w, k) => w.rotation.y = f.wheel[i][k]);
+    const uz = f.up_z[i];
+    $('rSpeed').textContent = '–'; $('rErr').textContent = '–'; $('rBatt').textContent = '–'; $('rDist').textContent = '–';
+    $('rFlip').textContent = uz > 0.77 ? 'UPRIGHT' : uz < -0.77 ? 'INVERTED' : 'TILTED ' + Math.round(Math.acos(Math.min(1, Math.abs(uz))) * 57.3) + '°';
+    $('events').innerHTML = '';
+  } else {
+    const f = R.frames, i = idx(f.t, T);
+    const phi = f.phi[i], yaw = f.yaw[i];
+    const zc = 0.055 * Math.abs(Math.cos(phi)) + 0.26 * Math.abs(Math.sin(phi));
+    rover.g.position.set(f.x[i], f.y[i], zc);
+    qYaw.setFromAxisAngle(Z, yaw); qFlip.setFromAxisAngle(X, phi);
+    rover.g.quaternion.copy(qYaw).multiply(qFlip);
+    const inv = Math.cos(phi) < 0 ? -1 : 1;
+    rover.modules.forEach((m, k) => m.rotation.z = inv * f.steer[i][k]);
+    rover.wheels.forEach((w, k) => w.rotation.y = f.spin[i][k]);
+    // people (sampled at 10 Hz by the exporter)
+    const pp = f.people[i] || [];
+    people.forEach((m, k) => { const p = pp[k]; if (p) m.position.set(p[0], p[1], 0.6 + p[2] * 0.8); });
+    // trails up to now
+    const n = Math.floor(i / 3) + 1;
+    trail.geometry.setFromPoints(R.trailPts.slice(0, n));
+    slamTrail.geometry.setFromPoints(R.slamPts.slice(0, n));
+    // scan
+    scanPts.visible = show.scan;
+    if (show.scan && R.scans.length) {
+      const st = R.scans.map(s => s.t); const si = idx(st, T); const arr = scanGeo.attributes.position.array; let k = 0;
+      for (let b = Math.max(0, si - 2); b <= si && k < MAXP * 3 - 3; b++) for (const v of R.scans[b].p) { if (k >= MAXP * 3) break; arr[k++] = v; }
+      scanGeo.setDrawRange(0, k / 3); scanGeo.attributes.position.needsUpdate = true;
+    }
+    // plan
+    plan.visible = show.plan;
+    if (show.plan && R.plans.length) {
+      const pl = R.plans[idx(R.plans.map(p => p.t), T)];
+      if (pl && pl.t <= T + 0.5) { const v = []; for (let k = 0; k < pl.p.length; k += 2) v.push(new THREE.Vector3(pl.p[k], pl.p[k + 1], 0.03)); plan.geometry.setFromPoints(v); }
+    }
+    // SLAM map keyframe
+    mapPlane.visible = show.map && R.maps.length > 0;
+    if (mapPlane.visible) {
+      const mi = idx(R.maps.map(m => m.t), T), mm = R.maps[mi];
+      if (mm.t <= T + 1) {
+        if (!texCache.has(mi)) { const tx = new THREE.TextureLoader().load('data:image/png;base64,' + mm.png); tx.magFilter = THREE.NearestFilter; tx.colorSpace = THREE.SRGBColorSpace; texCache.set(mi, tx); }
+        mapPlane.material.map = texCache.get(mi); mapPlane.material.needsUpdate = true;
+        mapPlane.scale.set(mm.w * mm.res, mm.h * mm.res, 1);
+        mapPlane.position.set(mm.ox + mm.w * mm.res / 2, mm.oy + mm.h * mm.res / 2, 0.004);
+      } else mapPlane.visible = false;
+    }
+    // readouts
+    const err = f.sx[i] == null ? null : Math.hypot(f.sx[i] - f.x[i], f.sy[i] - f.y[i]);
+    $('rSpeed').textContent = fmt(f.v[i]) + ' m/s';
+    $('rFlip').textContent = f.flip[i];
+    $('rErr').textContent = err == null ? '–' : (err * 100).toFixed(1) + ' cm';
+    $('rBatt').textContent = f.batt[i] == null ? '–' : f.batt[i].toFixed(0) + ' %';
+    let d = 0; for (let k = 3; k <= i; k += 3) d += Math.hypot(f.x[k] - f.x[k - 3], f.y[k] - f.y[k - 3]);
+    $('rDist').textContent = d.toFixed(1) + ' m';
+    const ev = R.events.filter(e => e.t <= T).slice(-4).reverse();
+    $('events').replaceChildren(...ev.map(e => { const el = document.createElement('div'); el.textContent = `${e.t.toFixed(0)} s  ${e.text}`; return el; }));
+  }
+  $('time').innerHTML = `${T.toFixed(1)} s <small>/ ${dur.toFixed(0)} s</small>`;
+  sun.position.set(rover.g.position.x + 4, rover.g.position.y - 6, 9); sun.target.position.copy(rover.g.position);
+}
+
+// ── cameras ─────────────────────────────────────────────────────────
+const camGoal = new THREE.Vector3(), lookGoal = new THREE.Vector3();
+function placeCamera(snap) {
+  const p = rover.g.position;
+  if (camMode === 'top') {
+    const c = kind === 'mission' ? R.center : p, s = kind === 'mission' ? R.span : 3;
+    camGoal.set(c.x, c.y - s * 0.12, s * 1.15); lookGoal.copy(c);
+  } else if (camMode === 'chase' && kind === 'physics') {
+    camGoal.set(p.x + 0.2, p.y - 1.9, run.height_m + 0.7); lookGoal.set(p.x + 0.15, p.y, run.height_m * 0.4);
+  } else if (camMode === 'chase') {
+    const yaw = kind === 'mission' ? R.frames.yaw[idx(R.frames.t, T)] : 0;
+    const back = kind === 'mission' ? 2.1 : 1.5;
+    camGoal.set(p.x - Math.cos(yaw) * back + Math.sin(yaw) * 0.8, p.y - Math.sin(yaw) * back - Math.cos(yaw) * 0.8, kind === 'mission' ? 2.0 : 0.9);
+    lookGoal.set(p.x + Math.cos(yaw) * 0.6, p.y + Math.sin(yaw) * 0.6, 0.1);
+  } else return;
+  if (snap) { camera.position.copy(camGoal); controls.target.copy(lookGoal); }
+}
+
+// ── timeline scale ──────────────────────────────────────────────────
+function drawScale() {
+  const cv = $('scaleCv'), W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio;
+  cv.width = W * dpr; cv.height = H * dpr; const c = cv.getContext('2d'); c.scale(dpr, dpr);
+  c.clearRect(0, 0, W, H);
+  const step = dur > 600 ? 60 : dur > 120 ? 10 : dur > 20 ? 5 : 1;
+  c.fillStyle = '#9aa1ab'; c.font = '11px Geist, system-ui'; c.textBaseline = 'top';
+  for (let s = 0; s <= dur; s += step) {
+    const x = s / dur * W, major = s % (step * (W < 520 ? 10 : 5)) === 0;
+    c.fillRect(x, H - (major ? 14 : 7), 1, major ? 14 : 7);
+    if (major && x < W - 30) c.fillText(s + ' s', x + 3, 2);
+  }
+  if (kind === 'mission') {
+    c.fillStyle = '#5fe3ff';
+    for (const t of R.flips) c.fillRect(t / dur * W - 1, 14, 3, 8);
+    c.fillStyle = '#7be495';
+    for (const e of R.events) c.fillRect(e.t / dur * W - 1, 16, 2, 4);
+  }
+  c.fillStyle = '#ff4f00'; const x = T / dur * W; c.fillRect(x - 1, 0, 3, H);
+}
+
+// ── controls ────────────────────────────────────────────────────────
+function seg(host, items, cur, onPick) {
+  host.replaceChildren(...items.map(([v, label]) => { const b = document.createElement('button'); b.textContent = label;
+    b.setAttribute('aria-pressed', v === cur); b.onclick = () => { [...host.children].forEach(x => x.setAttribute('aria-pressed', x === b)); onPick(v); }; return b; }));
+}
+seg($('speeds'), [[1, '1×'], [4, '4×'], [16, '16×']], speed, v => speed = v);
+seg($('cams'), [['chase', 'Chase'], ['orbit', 'Orbit'], ['top', 'Top']], camMode, v => { camMode = v; placeCamera(true); });
+$('layers').replaceChildren(...[['map', 'Map'], ['scan', 'LiDAR'], ['plan', 'Plan']].map(([k, l]) => {
+  const b = document.createElement('button'); b.textContent = l; b.setAttribute('aria-pressed', true);
+  b.onclick = () => { show[k] = !show[k]; b.setAttribute('aria-pressed', show[k]); update(); }; return b; }));
+let current = SCENES[0];
+$('scenes').replaceChildren(...SCENES.map(sc => { const b = document.createElement('button'); b.textContent = sc.label;
+  b.setAttribute('aria-pressed', sc === current); b.title = sc.note || '';
+  b.onclick = async () => { current = sc; [...$('scenes').children].forEach(x => x.setAttribute('aria-pressed', x === b)); location.hash = sc.id; await load(sc); playing = true; $('play').textContent = '❚❚'; };
+  return b; }));
+$('play').onclick = () => { playing = !playing; $('play').textContent = playing ? '❚❚' : '▶'; if (playing && T >= dur) T = 0; };
+$('scrub').oninput = e => { T = e.target.value / 1000 * dur; update(); drawScale(); placeCamera(true); };
+addEventListener('keydown', e => { if (e.code === 'Space' && e.target.tagName !== 'BUTTON') { e.preventDefault(); $('play').click(); } });
+function resize() { const w = host.clientWidth, h = host.clientHeight; renderer.setSize(w, h); composer.setSize(w, h); bloom.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); if (R || run) drawScale(); }
+const ro = new ResizeObserver(resize); ro.observe(host); resize();
+
+// ── loop ────────────────────────────────────────────────────────────
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (rover) {
+    if (playing) { T = Math.min(dur, T + dt * (kind === 'physics' ? speed / 4 : speed)); if (T >= dur) { playing = false; $('play').textContent = '▶'; }
+      update(); $('scrub').value = T / dur * 1000; drawScale(); }
+    if (camMode !== 'orbit') { placeCamera(false); camera.position.lerp(camGoal, 0.06); controls.target.lerp(lookGoal, 0.1); }
+  }
+  controls.update(); composer.render(); requestAnimationFrame(frame);
+}
+const start = SCENES.find(s => s.id === location.hash.slice(1)) || SCENES[0];
+current = start; [...$('scenes').children].forEach((b, k) => b.setAttribute('aria-pressed', SCENES[k] === start));
+await load(start); playing = true; $('play').textContent = '❚❚';
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

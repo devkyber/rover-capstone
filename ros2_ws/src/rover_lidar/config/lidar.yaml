@@ -1,0 +1,22 @@
+# LDROBOT D800 on its CP2102 adapter. This file owns the LiDAR settings.
+# PLACEHOLDER marks a value not yet measured on the vehicle.
+lidar:
+  ros__parameters:
+    port: /dev/lidar               # udev name from jetson/install_ros.sh (CP2102 10c4:ea60)
+    baud: 921600
+    frame_id: laser
+    parent_frame: chassis_link
+    # Ø200 field measurement, 2026-12-10. Head top is 185 mm above the floor.
+    # Upright STL-27L optical centre is 7.8 mm below that datum (datasheet §5.1).
+    mount_xyz: [0.0, 0.0, 0.0772]  # m in chassis_link: 0.185 - 0.0078 - 0.100, x/y PLACEHOLDER
+    mount_rpy_deg: [0.0, 0.0, 0.0] # deg; roll 180 if mounted upside down, PLACEHOLDER
+    angle_offset_deg: 0.0          # deg: triangle mark forward; scan moved +0.2 +/- 2 deg from chassis motion
+                                   # in 26 straight segments, not mirrored in 40 turns (jetson/calibrate_mounts.py, 2026-12-09)
+    angle_resolution_deg: 0.2      # output grid; the unit gives 0.167 deg at 10 Hz (STL-27L datasheet V0.3)
+    range_min: 0.05                # m
+    range_max: 25.0                # m: STL-27L 0.03-25 m on 80 % white, 0.03-10 m on 4 % black (datasheet V0.3)
+    # Echo envelope at the scan plane on the 200 mm wheels. In 64 stationary
+    # scans the returns extended 47.1 mm along the axle from nominal tyre centre
+    # and up to 23.6 mm radially beyond the nominal tyre surface.
+    tyre_echo_half_width: 0.048
+    tyre_radius_margin: 0.024

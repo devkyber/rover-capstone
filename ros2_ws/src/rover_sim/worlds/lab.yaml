@@ -1,0 +1,25 @@
+# Indoor lab/apartment, 12 x 9 m: three rooms joined by 1.0-1.1 m doors,
+# furniture, a pillar, and two people walking. Units m, angles deg.
+name: lab
+size: [12, 9]
+start: [1.5, 1.0, 0]
+walls:
+  - [0, 0, 12, 0, 12, 9, 0, 9, 0, 0]       # outer walls
+  - [5, 0, 5, 3.5]                         # left room | right rooms, door y 3.5-4.6
+  - [5, 4.6, 5, 9]
+  - [5, 5, 8, 5]                           # lower | upper right room, door x 8.0-9.1
+  - [9.1, 5, 12, 5]
+  - [10, 9, 10, 7]                         # half wall in the upper room
+boxes:
+  - [2.2, 6.6, 1.4, 0.8, 0]                # table
+  - [0.35, 3.2, 0.6, 2.0, 0]               # shelf on the west wall
+  - [8.5, 2.0, 1.2, 1.2, 20]               # crate
+  - [11.3, 3.6, 0.8, 0.8, 0]               # cabinet
+  - [7.0, 7.6, 1.0, 0.6, 0]                # bench
+  - [3.8, 0.5, 0.8, 0.5, 0]                # bin
+posts:
+  - [3.4, 2.6, 0.15]                       # pillar
+  - [6.4, 1.2, 0.2]
+people:
+  - {radius: 0.22, speed: 0.35, path: [[3.9, 8.3], [3.9, 4.8], [1.2, 4.8]]}
+  - {radius: 0.22, speed: 0.45, path: [[6.0, 4.2], [9.6, 4.2]]}

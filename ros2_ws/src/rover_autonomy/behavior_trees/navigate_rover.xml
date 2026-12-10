@@ -1,0 +1,45 @@
+<!--
+  Nav2's navigate_to_pose_w_replanning_and_recovery tree (Humble) with recovery
+  timing for this rover. The collision monitor slows everything to 40 % when
+  something is within ~0.3 m, which is exactly where recoveries run: the stock
+  0.05 m/s, 10 s backup then moved 2 cm/s and always timed out (simulation:
+  rover wedged behind a cabinet, in a doorway next to a walking person).
+  Backup 0.30 m at 0.10 m/s (4 cm/s when slowed) and a 20 s allowance.
+  No Spin: the LiDAR already sees 360 deg, so turning on the spot shows
+  nothing new, and right after the costmaps are cleared it swept a corner
+  0.33 m out into a door jamb (simulation, goreturn seed 5).
+  Costmaps are cleared only outside a 3 m square around the rover, never
+  entirely: a 5 cm tray is invisible to the LiDAR and inside the D455's
+  0.4 m minimum range once the rover is close, so the depth layer's memory is
+  the only record of it. Clearing it entirely made the rover push into the
+  tray end for four minutes (simulation, hazards world, source 7c655fbd30ca).
+-->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <RateController hz="1.0">
+          <RecoveryNode number_of_retries="1" name="ComputePathToPose">
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+            <ClearCostmapExceptRegion name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
+          </RecoveryNode>
+        </RateController>
+        <RecoveryNode number_of_retries="1" name="FollowPath">
+          <FollowPath path="{path}" controller_id="FollowPath"/>
+          <ClearCostmapExceptRegion name="ClearLocalCostmap-Context" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
+        </RecoveryNode>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearingActions">
+            <ClearCostmapExceptRegion name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
+            <ClearCostmapExceptRegion name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
+          </Sequence>
+          <Wait wait_duration="5"/>
+          <BackUp backup_dist="0.30" backup_speed="0.10" time_allowance="20"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

@@ -1,0 +1,23 @@
+# Hazard hall, 10 x 6 m: things the D800 cannot see. The scan plane is about
+# 8 cm up, so a 5 cm cable tray and a toppled bin pass under it, and a
+# stairwell opening has no wall at scan height. Only the D455 depth camera
+# shows them. The direct line from start to the goal (8.5, 3.0) crosses the
+# tray; the gaps around it lead past the bin or along the stairwell edge.
+# Units m, angles deg.
+name: hazards
+size: [10, 6]
+start: [1.0, 3.0, 0]
+walls:
+  - [0, 0, 10, 0, 10, 6, 0, 6, 0, 0]
+boxes:
+  - [5.0, 5.6, 1.2, 0.6, 0]                # cabinet
+  - [2.5, 0.35, 1.0, 0.5, 0]               # bench
+  - [9.6, 1.0, 0.6, 1.2, 0]                # shelf end
+posts:
+  - [7.6, 0.9, 0.2]                        # pillar
+  - [3.0, 5.2, 0.15]
+low:
+  - [4.0, 3.0, 0.15, 2.4, 0, 0.05]         # cable tray across the hall, y 1.8-4.2
+  - [6.4, 2.1, 0.55, 0.40, 30, 0.07]       # toppled bin
+drops:
+  - [7.0, 4.5, 1.4, 1.2, 0, 1.0]           # stairwell opening, x 6.3-7.7, y 3.9-5.1

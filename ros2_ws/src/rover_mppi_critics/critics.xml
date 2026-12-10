@@ -1,0 +1,7 @@
+<class_libraries>
+  <library path="rover_mppi_critics">
+    <class type="mppi::critics::SwerveSteerCritic" base_class_type="mppi::critics::CriticFunction">
+      <description>Penalises steering-angle changes of swerve wheels along each sampled trajectory.</description>
+    </class>
+  </library>
+</class_libraries>

@@ -1,0 +1,23 @@
+# credentials and private material
+*.local.md
+private/
+
+# ROS 2 workspace outputs
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# recordings stay on the vehicle or the data drive, not in Git
+runs/
+bags/
+logs/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# OS
+.DS_Store

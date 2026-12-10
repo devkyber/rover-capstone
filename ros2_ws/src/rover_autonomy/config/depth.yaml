@@ -1,0 +1,32 @@
+# D455 depth -> low obstacles and drop edges for Nav2 (rover_autonomy/depth_obstacles).
+# This file owns the camera mount and the depth thresholds. Intrinsics come
+# from the camera's CameraInfo. PLACEHOLDER marks a value not yet measured.
+depth_obstacles:
+  ros__parameters:
+    depth_topic: /camera/camera/depth/image_rect_raw
+    info_topic: /camera/camera/depth/camera_info
+    depth_scale: 0.001             # m per count, RealSense default
+    process_hz: 10.0
+    parent_frame: chassis_link
+    frame_id: camera_link
+    # Ø200 field measurement, 2026-12-10. The lens centre is 105 mm above
+    # the floor with a nominal 100 mm chassis origin and level pitch.
+    mount_xyz: [0.21, 0.0, 0.005]  # m in chassis_link, x PLACEHOLDER
+    mount_rpy_deg: [180.0, 0.0, 0.0] # upside-down mounting, level pitch
+    decimation: 4                  # 640x480 -> 160x120 points
+    min_range: 0.4                 # m
+    max_range: 4.0                 # m
+    base_height: 0.05              # m, base_link above floor: axle height with the 100 mm wheel (0.10 with 200 mm)
+    obstacle_min: 0.02             # m (and at least noise_k sigma at that range)
+    obstacle_max: 0.25             # m: rover height + margin (taller is in the LiDAR layer), PLACEHOLDER
+    drop_min: 0.06                 # m: 0.04 put the threshold at ~3.7 sigma at 2 m and marked phantom drops on open floor (go-and-return 5/10, explore unfinished on source dc2a51a4247d)
+    floor_band: 0.02               # m
+    floor_clear_range: 1.2         # m: farther floor may lie behind a low box; it must not clear it
+    noise_coeff: 0.0027            # 1/m: D455 640x480 stereo sigma = 0.0027 r^2 (0.08 px / (390 px * 0.095 m) ~ 0.1 px)
+    noise_k: 3.0
+    voxel: 0.05                    # m
+    mark_height: 0.10              # m
+    expect_floor_range: 0.0        # m: floor closer than this must be seen, else it is a drop (0 disables).
+                                   # Off on the vehicle (2026-12-09): with the lens 5 cm up, the shiny wood floor
+                                   # 0.4-1.2 m ahead is seen at 2-7 deg and mostly returns no depth (140 false drops)
+    missing_min_pixels: 3          # per 5 cm cell (scattered depth holes are ignored)

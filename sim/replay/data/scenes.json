@@ -1,0 +1,5 @@
+[
+ {"id":"dev-flip","label":"Lab · flip (dev)","kind":"mission","file":"dev_flip.json"},
+ {"id":"ledge-30","label":"Physics · 0.30 m step","kind":"physics","file":"physics_ledges.json","run":1},
+ {"id":"ledge-10","label":"Physics · 0.10 m step","kind":"physics","file":"physics_ledges.json","run":0}
+]

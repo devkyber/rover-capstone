@@ -1,0 +1,206 @@
+# Plan and decisions
+
+As of 2026-12-02. Update this page when a decision is made or an open
+question is answered.
+
+## Baseline scope
+
+In the baseline:
+
+- Swerve drive with 4 drive + 4 steering DYNAMIXEL servos, teleop from the
+  Station.
+- Flip detection and inverted driving; wheels always run.
+- ESKF fusing MPU-9250 (with magnetometer), D455 IMU, wheel and steering
+  encoders, motor current, visual odometry and LiDAR.
+- SLAM Toolbox map, Nav2 navigation with obstacle avoidance.
+- D455 live video to the Station.
+- Scout communication with raw data recording.
+- Battery reading from the Pico.
+- `rover_interfaces` contracts, geometry-only world model, simple behaviour
+  tree, decision logging.
+- One rosbag2 recording per run with a manifest.
+
+Not in the baseline: Clegg hammer, cylinder, camera pan, B0201 camera, Pico
+deadman, mission map, Scout plots. The project's main differentiator for
+autonomy is on hold and will be chosen later.
+
+## Build order
+
+Each step ends in something that can be run and checked on its own.
+
+| Step | Package / work | Result |
+|---|---|---|
+| 1 | `rover_core` swerve + flip (done, hardware-free) | Equations and classifier with tests |
+| 2 | `rover_drive` drive node (written) | Sync read/write of eight servos, `/rover/wheel_states` |
+| 3 | Swerve control, teleop priority, Station link (written) | Manual driving upright and inverted |
+| 4 | `rover_imu` (written, not yet run on the sensor) | `/imu/mpu/data_raw`, `/imu/mpu/mag` |
+| 5 | `rover_estimation` node: swerve wheel update, flip state, TF (written, simulation-tested only) | `/odometry/local`, `/rover/flip_state` |
+| 6 | D455, LiDAR drivers, `pico_battery`, `scout_bridge`, recorder | All sensors recorded in one bag |
+| 7 | SLAM Toolbox (configured, simulation-tested); VO not started | Map, relocalization after a flip |
+| 8 | Nav2 (MPPI Omni) + `mission_node` (written, simulation-tested); geometry assessor not started | Autonomous go-to-goal, exploration and patrol with avoidance; not yet through a flip |
+| 8a | `rover_sim` software-in-the-loop (written) | The vehicle code against simulated servos, IMU, LiDAR and battery, with scored scenarios |
+
+## Decisions taken
+
+| Decision | Choice |
+|---|---|
+| Repository | New repository; devkyber/Rover kept as reference and fallback |
+| Middleware | ROS 2 Humble (JetPack 6.2.1 is Ubuntu 22.04) |
+| Body IMU | MPU-9250 on the Jetson SPI0 header, CS0 |
+| Flip state | Selects frames and signs only; never stops wheels |
+| Pico | Battery measurement only; no deadman |
+| Camera | D455 only; B0201 removed |
+| Scout | Communication and raw data only |
+| Autonomy | Layered, fixed message contracts, pluggable assessors |
+| Recording | rosbag2 MCAP + zstd per run, Scout raw files, manifest |
+| Compute | New Jetson Orin Nano Super board, old vehicle's NVMe SSD moved over ([03](03_setup.md#moving-the-old-ssd-to-the-new-jetson)) |
+| DYNAMIXEL IDs | Drive 1–4; steering FL 7, FR 8, RL 6, RR 5 ([02](02_hardware.md#dynamixel-bus)) |
+
+## Open decisions
+
+| Question | Why it matters |
+|---|---|
+| Flip axis: roll (about x) or pitch (about y)? | Sign table and `base_link` rotation; code supports both |
+| Extend our ESKF or use `robot_localization`? | Recommended: extend the ESKF (see [05](05_estimation.md#why-our-own-eskf-and-not-robot_localization)) |
+| Drive servo ID for each corner (1–4) | Driver parameter file; wrong mapping drives the wrong wheel |
+| Steering servo model, gearing, backlash, range | Steering limits, encoder-to-wheel conversion, rail voltage |
+| Is the IMU a genuine MPU-9250? (`WHO_AM_I` 0x71) | 0x70 means no magnetometer |
+| Breakout supply: 3.3 V direct or 5 V regulator | Which header pin feeds it |
+| Visual odometry: Isaac ROS Visual SLAM or RTAB-Map | CPU/GPU load and Humble support on the Orin Nano |
+| Stop wheels when commands stop arriving (Jetson side) | Recommended for Layer 0 safety; not yet confirmed |
+| Autonomy differentiator | On hold |
+
+## Research review and fixes (2026-12-10)
+
+[10_research_review.md](10_research_review.md) compares the whole stack with
+published work and fielded robots. It ranks 12 improvements, each with
+sources and the code it touches. Ranks 1–5 were implemented on 2026-12-10:
+
+| Rank | Change | Where |
+|---|---|---|
+| 1 | 12° steering-seam hysteresis at ±90°. The steering critic models the drive's real flip choice, so a seam crossing costs ~180° | `rover_core/swerve.py`, `rover_mppi_critics` |
+| 2 | Collision-monitor slow zone 0.55 m / 40 % → 0.40 m / 60 %. Exploration keeps its goal unless the target is gone or the new one is less than half as far | `nav2.yaml`, `mission_node.py` |
+| 3 | MPPI noise `vx_std` 0.08 → 0.05, `wz_std` 0.35 → 0.2 | `nav2.yaml` |
+| 4 | Lethal start: escape slides to the nearest non-lethal costmap cell (scan-checked), trigger after 1 s | `escape_node.py`, `escape.py` |
+| 5 | Depth pixels with no return above the horizon clear to 1.2 m | `depth_filter.py` |
+
+These pass their unit tests; none of this has run on the rover yet. In
+simulation (snapshot baccd1dd269f, two scenarios at a time; 7 to 44 Nav2
+action-server timeouts per run show the Mac's CPU was saturated):
+
+| Scenario | Before (2026-12-10, earlier) | After |
+|---|---|---|
+| Lab go-and-return, vehicle profile | 0 / 6 goals, home not reached (lethal start) | Home reached, 6 cm and 2.5° off. Goal missed by 23 cm, no contact |
+| Lab explore, vehicle profile | 98 % coverage, home not reached | 97 % coverage, home not reached, no contact |
+| Hazards | — | Home reached, no contact with the tray or drop, goal not reached |
+| Lab explore, default profile (depth on) | — | 43 % coverage, 2 contact ticks, 44 timeouts: CPU-starved, to rerun alone |
+
+The lethal-start escape found free cells only 3–7 cm away and slid that far,
+which was not enough. It now slides at least 15 cm, and 10 cm past the edge
+of the lethal band. That change is unit-tested but has not been simulated.
+
+## Autonomy review and roadmap (2026-12-09)
+
+A review of the whole autonomy stack against current practice in mobile
+robotics, made after the simulation campaign in [09](09_simulation.md). Every
+finding cites the evidence it rests on. Simulation numbers come from our own
+code against modelled sensors and do not validate the vehicle.
+
+### Where the stack stands
+
+| Layer | What runs | Evidence | Verdict |
+|---|---|---|---|
+| Estimation | Own ESKF: MPU-9250 + swerve wheel twist, flip-aware, tipping hold | `odom` drift 6–35 cm mean per run; 4 cm after a flip while driving (was 11) | Sound core. Drift is corrected only by SLAM; nothing measures motion when the wheels slip and SLAM is degraded |
+| Localization | slam_toolbox 2-D, serialized maps with a home pose | 1–4 cm mean in the lab and hazard worlds; **38 cm mean, 1.8 m peak** in the warehouse aisles | Good in rooms, fragile where the scan looks the same along a corridor |
+| Perception | 2-D LiDAR plane + D455 depth heuristics (noise-scaled bands, missing-floor) in its own costmap layer | Hazard world passes; without depth 21 contacts with a 5 cm tray | Right idea, but it assumes a flat floor and sees only forward. People are anonymous obstacles |
+| Planning and control | Smac 2D + MPPI Omni, forward-travel critics, collision monitor "approach" | Goal error 2–14 cm; doorway go-and-return 7–8 / 10 (docs/14 asks 9 / 10) | Reaches goals; final accuracy and narrow passages next to moving people are the weak points |
+| Behaviour | `mission_node` state machine over Nav2's behaviour tree | Explore, patrol, battery return, E-STOP, flip all pass | Works, but recovery policy is spread over a Python state machine and an XML tree |
+| Safety | E-STOP, teleop priority, collision monitor | E-STOP from 0.14 m/s: 0.13 s, 8 mm | Software checks on one LiDAR plane and the forward depth; not a certified function |
+| Vehicle limits | MuJoCo study | 0.178 m/s top speed (motor), cannot climb steps over ~2 cm, flips off drops of ~0.3 m | The vehicle, not the software, limits speed and terrain |
+| Verification | Kinematic 2-D simulator, scenario batch in parallel, MuJoCo for tip-over, 3-D replay | 18 scenarios, CPU-limited runs pass | Strong for logic; sensor models are datasheet-based until real bags are measured |
+
+### Roadmap
+
+Ordered by what unlocks the most. Each item names the change, why (the
+evidence above), and the check that says it worked.
+
+**A. Ground truth from the real rover (before anything else).**
+Measure the placeholders that every result above depends on: wheel radius,
+mass and centre of mass, body height, LiDAR and D455 mounts, steering signs.
+Record still and driving bags with the D455 depth stream, run
+`rover_sim calibrate` on them and replace the datasheet noise in `sim.yaml`.
+Then run the same go-and-return on the vehicle and in simulation and compare.
+*Check:* simulated and real goal errors within 2× of each other; flip study
+re-run with measured mass and body.
+
+**B. Accuracy and robustness (software only).**
+
+1. *Precise final approach.* Within 0.3 m of a goal, hand over from MPPI to a
+   holonomic pose controller (the swerve base can correct x, y and yaw
+   independently), with the goal checker at 3 cm / 3°. MPPI's sampling noise
+   is what leaves 2–14 cm today. *Check:* go-and-return ≥ 9 / 10 at ≤ 5 cm.
+2. *LiDAR odometry into the ESKF.* A scan-to-scan matcher (KISS-ICP or
+   rf2o) as a velocity update, so drift no longer waits for SLAM and slip is
+   caught when the wheels and the scan disagree. It also gives SLAM a good
+   prior in corridors. *Check:* `odom_error_m` mean halves; warehouse
+   SLAM peak under 0.3 m.
+3. *Corridor-safe SLAM.* Stricter loop-closure acceptance
+   (`loop_match_minimum_response_fine` 0.45 → 0.6, smaller search distance),
+   and a localisation-health monitor (scan-match response, pose-graph
+   covariance) that slows exploration and returns to known space when it
+   drops. *Check:* warehouse patrol SLAM p95 < 0.2 m over 10 seeds.
+4. *Waiting for people.* Predict people with a constant-velocity track
+   (cluster LiDAR returns, Kalman filter) and add their swept path to the
+   costmap for 2 s; when the only route is blocked by a moving person, wait
+   instead of replanning. The two stalled go-and-return seeds were behind a
+   person crossing the doorway approach. *Check:* zero "no progress" drops in
+   10 seeds with people.
+5. *Recover after a flip without moving.* Process one scan immediately after
+   landing (slam_toolbox otherwise waits for 0.15 m of travel) and compare it
+   with the map before resuming. *Check:* SLAM error after landing < 5 cm
+   before the first wheel turn.
+6. *Automatic tuning.* The parallel scenario runner is fast enough to tune
+   MPPI and costmap weights by search (Bayesian optimisation over a seed
+   set) instead of by hand. *Check:* the tuned set beats the hand set on a
+   held-out seed set.
+
+**C. Perception beyond a flat floor (uses the Orin's GPU, idle today).**
+
+1. *Ground-plane fit per depth frame* (RANSAC seeded by the IMU's gravity)
+   instead of the fixed floor height: ramps stop looking like obstacles or
+   drops, and the drop threshold can follow the plane.
+2. *3-D traversability map* (nvblox or GPU elevation mapping) feeding the
+   existing `TerrainAssessment` contract and a costmap layer: step height,
+   slope and roughness per cell, with the limits from the MuJoCo study (2 cm
+   step, 0.3 m flip drop) as costs.
+3. *People and object detection* on the D455 colour stream (a YOLO-class
+   model with TensorRT) published as `Observation`s, so people get the
+   prediction in B4 and a wider berth.
+4. *Rear and side coverage.* The depth layer only sees forward; a second
+   small depth or ToF sensor on the back (both faces work after a flip) closes
+   the blind side that sideways and reverse moves rely on.
+
+*Check:* a ramp-and-kerb world in the simulator (needs terrain in
+`rover_sim`, see D2) and the real lab floor.
+
+**D. Capabilities.**
+
+1. *Behaviour tree for missions.* Move `mission_node`'s retries and
+   recoveries into one BehaviorTree.CPP tree with named, logged decisions, so
+   new missions are composed, not coded.
+2. *Terrain in the ROS simulator.* Heightfield ramps and steps with the
+   chassis attitude from the wheel contacts, and flips triggered by the
+   MuJoCo limits instead of by `/sim/flip`.
+3. *Docking.* An AprilTag on a charger and the precise approach of B1 for
+   autonomous recharging; the battery model already predicts when to go.
+4. *Outdoor.* GNSS and a 3-D LiDAR are what docs/14's outdoor goals would
+   need; the 2-D SLAM and flat-floor depth are indoor tools.
+5. *Hardware.* Top speed is motor-limited (31 rpm). A lower gear ratio or a
+   larger wheel buys speed and step height; 2 cm belly clearance is what
+   hangs the rover on 10–20 cm steps.
+
+**E. Verification that scales.** Run the scenario batch on every change
+(the runner already records the source hash), add randomly generated
+worlds for coverage, and replay real bags through the stack to check
+perception on recorded data. Measure the stack's CPU and GPU load on the
+Jetson itself (`sim/jetson_load_test.sh`) before adding the GPU work in C.

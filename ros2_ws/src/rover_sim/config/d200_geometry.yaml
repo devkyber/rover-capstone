@@ -1,0 +1,3 @@
+# Simulation-only envelope around the 200 mm tyre sweep. Replace with measured CAD geometry.
+wheel_radius: 0.100  # m, nominal Ø200 tyre; the simulation places the axle at this height
+footprint_half: [0.302, 0.283]  # m, chassis-frame half length and half width before Nav2 padding
