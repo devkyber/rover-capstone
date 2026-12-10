@@ -81,6 +81,21 @@ LiDAR only; the D455 was unplugged during these runs. Mission telemetry and
 | HOME from (1.2, 2.2) | First request failed 3 times (controller "collision ahead" beside an obstacle, Nav2 action-server timeouts while the calibration tool loaded the CPU); a second request reached home 9 cm from the start |
 | Mount calibration while driving | LiDAR not mirrored, angle offset −1.4° (18 straight segments, within noise); IMU yaw sign agrees with the scan; scan / wheel distance 1.039 (spread 0.96–1.17), not yet applied to `wheel_radius` |
 
+Corridor run after the room was cleared (D455 plugged in, depth costmap off):
+
+| Run | Result |
+|---|---|
+| EXPLORE, depth layer on (runtime toggle) | 6 cm of motion in 2 min, 4 frontiers unreachable: depth marks did not clear |
+| GOTO through a ~0.7 m door to the corridor, then (4.2, 10.0) | Reached, about 11 m from the start; map grew from 22 to 49 m² |
+| HOME from the corridor | Back through the door to the start (operator confirmed) |
+
+The door passed only after three runtime changes, not yet written to
+`nav2.yaml`: costmap footprint 0.245 × 0.26 m half-size (wheels straight)
+instead of the swept 0.302 × 0.283, `footprint_padding` 0, and Regulated Pure
+Pursuit `max_allowed_time_to_collision_up_to_carrot` 0.5 s instead of 1.2 s.
+With the swept footprint the door gap had no cell below the inscribed cost.
+Whether to keep these is open: the swept footprint protects turns in place.
+
 Open from these runs: Jetson load average 9–13 on 6 cores with the stack
 alone, so Nav2 misses its 10 Hz control rate; the D455 sees almost no floor
 from its low, inverted mount (1 % valid depth in the floor band), so its

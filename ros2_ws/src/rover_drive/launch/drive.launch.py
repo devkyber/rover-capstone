@@ -77,8 +77,10 @@ def generate_launch_description():
         DeclareLaunchArgument("use_autonomy", default_value="true"),
         DeclareLaunchArgument("axis_motion", default_value="true" if limited_steering else "false"),
         DeclareLaunchArgument("map", default_value=""),   # saved map: localise on it (docs/06)
-        # D455 depth complements the planar LiDAR in costmaps and the collision monitor.
-        DeclareLaunchArgument("use_depth_costmap", default_value="true"),
+        # Off on the vehicle: D455 marks on the shiny lab floor never clear and fill the
+        # costmaps (2026-12-09 lethal start; 2026-12-10 no plannable floor once the camera
+        # was replugged). The camera still streams and records; pass true to test depth.
+        DeclareLaunchArgument("use_depth_costmap", default_value="false"),
         # Cluttered lab (2026-12-09): with inflation 0.5/0.6 the chair legs, cables and
         # bags left no plannable floor ("start in lethal space"); 0.35/0.4 without
         # padding scraped walls 63 times in the lab simulation. 0.45/0.5 with 0.02
