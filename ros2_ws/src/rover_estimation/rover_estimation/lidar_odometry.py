@@ -1,153 +1,195 @@
-"""LiDAR scan matching -> chassis velocity, a second velocity source beside the wheels. No ROS.
-
-Wheels measure what the tyres do; when they slip or the chassis is wedged
-they keep turning and the wheel velocity is wrong (on 2026-12-09 the lab
-simulation pushed into a wall tip for 85 s with the wheels turning). The
-scan measures the room. Two scans `dt` apart (0.2 s) are matched with 2-D
-point-to-line ICP (PL-ICP), warm-started from the wheel/IMU motion:
-
-    R, t  with  R p_new + t ~ p_old   (laser frame = chassis frame, mount yaw 0)
-    v     = t / dt,  w = atan2(R10, R00) / dt       (the chassis' own motion)
-
-Accepted only when the match is trustworthy:
-  * at least `min_points` points in both scans within `max_range`;
-  * at least `min_inlier_frac` of them matched within `inlier_dist` after
-    convergence, and the RMS of those matches below `max_rms`
-    (people walking, glass, too little overlap fail here);
-  * not degenerate: a wall or a corridor constrains motion only across it.
-    The surface normals (from neighbouring beams) are summed as n n^T; the
-    ratio of its eigenvalues must exceed `min_eig_ratio`. In a corridor all
-    normals point across it, the ratio is ~0, and the match is refused.
-The estimator then fuses (vx, vy) with sigma `sigma` through the same gated
-body-velocity update as the wheels (eskf.update_body_velocity).
-
-Worked example: a 4 x 3 m room, the rover moving forward at 0.10 m/s. In
-0.2 s the walls shift 2 cm toward the rover; ICP returns t = (0.020, 0.000),
-v = (0.10, 0.00) m/s. Facing a single long wall 1 m ahead with nothing else
-in range, the points lie on a line: eigenvalue ratio ~0, rejected (sliding
-along the wall would look the same as standing still).
-"""
+"""Bounded planar point-to-line ICP on capture-time upright LaserScan pairs."""
 from dataclasses import dataclass
 import math
 
 import numpy as np
 
 
-@dataclass
+@dataclass(frozen=True)
 class LidarOdomConfig:
-    dt: float = 0.2                  # s between matched scans
-    max_range: float = 6.0           # m
-    min_range: float = 0.15          # m (own wheels and frame closer than this)
-    decimate: int = 3                # use every n-th beam
-    iterations: int = 20
-    inlier_dist: float = 0.05        # m, after convergence
-    min_points: int = 60
-    min_inlier_frac: float = 0.6
-    max_rms: float = 0.02            # m
-    min_eig_ratio: float = 0.05      # degenerate (one wall / corridor) below this
-    sigma: float = 0.02              # m/s, velocity measurement noise
-    max_speed: float = 1.0           # m/s: a faster "motion" is a bad match
+    interval_s: float = 0.18         # adjacent pair intervals, about 5 Hz at 10 Hz input
+    max_interval_s: float = 0.35
+    max_age_s: float = 0.25           # scan capture to filter update
+    max_points: int = 200
+    min_points: int = 45
+    min_range: float = 0.45          # discard close returns, including residual tyre echoes
+    max_range: float = 6.0
+    max_surface_gap: float = 0.20
+    beam_search: int = 5              # neighbouring reference bins on either side
+    iterations: int = 5
+    correspondence_m: float = 0.15
+    inlier_m: float = 0.06
+    huber_m: float = 0.02
+    min_inlier_fraction: float = 0.60
+    max_rms_m: float = 0.027
+    convergence: float = 0.0003
+    weak_eigen_ratio: float = 0.06
+    singular_eigen_ratio: float = 0.0001
+    yaw_scale_m: float = 1.0          # nondimensionalize Hessian with a fixed lever arm
+    linear_sigma: float = 0.045       # m/s floor for correlated returns and sweep distortion
+    yaw_sigma: float = 0.07           # rad/s, for validating rotation against the gyro
+    max_speed: float = 1.0
+    max_yaw_rate: float = 2.5
 
 
-def scan_points(ranges, angle_min, angle_increment, cfg):
-    r = np.asarray(ranges, float)[::cfg.decimate]
-    a = angle_min + np.arange(len(ranges))[::cfg.decimate] * angle_increment
-    ok = np.isfinite(r) & (r > cfg.min_range) & (r < cfg.max_range)
-    return np.c_[r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])]
+@dataclass(frozen=True)
+class Scan:
+    t: float
+    ranges: object
+    angle_min: float
+    angle_increment: float
+    range_min: float
+    range_max: float
+    mount_xy: tuple
+    mount_yaw: float
+    sweep_s: float = 0.0
+
+    @property
+    def midpoint(self):
+        return self.t + self.sweep_s / 2
 
 
-def normal_ratio(pts, max_gap=0.15):
-    """min/max eigenvalue of sum(n n^T) over surface normals of an ordered scan."""
-    if len(pts) < 5:
-        return 0.0
-    tang = pts[2:] - pts[:-2]
-    gap = np.hypot(*tang.T)
-    ok = (gap > 1e-4) & (gap < max_gap)
-    if ok.sum() < 5:
-        return 0.0
-    tg = tang[ok] / gap[ok, None]
-    n = np.c_[-tg[:, 1], tg[:, 0]]
-    ev = np.linalg.eigvalsh(n.T @ n)
-    return float(ev[0] / max(ev[1], 1e-9))
+@dataclass(frozen=True)
+class ScanMotion:
+    start: float
+    end: float
+    twist: np.ndarray               # vx, vy, wz in upright base_link
+    covariance: np.ndarray          # full covariance of twist
+    eigen_ratio: float
 
 
-def normals(pts, max_gap=0.15):
-    """Unit normals of an ordered scan from its neighbours; NaN where the gap is too big."""
-    n = np.full_like(pts, np.nan)
-    if len(pts) < 3:
-        return n
-    tang = pts[2:] - pts[:-2]
-    gap = np.hypot(*tang.T)
-    ok = (gap > 1e-4) & (gap < max_gap)
-    tg = np.where(ok[:, None], tang / np.maximum(gap, 1e-9)[:, None], np.nan)
-    n[1:-1] = np.c_[-tg[:, 1], tg[:, 0]]
-    return n
+def rotation(yaw):
+    c, s = math.cos(yaw), math.sin(yaw)
+    return np.array([[c, -s], [s, c]])
 
 
-def icp(src, dst, R0=None, t0=None, iterations=20, max_dist=0.3):
-    """Point-to-line ICP: (R, t) with R src + t ~ dst, minimising the distance of
-    each moved point to the line through its nearest dst point (dst ordered as
-    scanned, for the normals). Point-to-point ICP is biased on sampled walls:
-    after a move the beams hit other spots on the same wall; in a test room it
-    recovered only 60 % of a 2 cm step. Returns (R, t, moved src, matched dst)."""
-    th = 0.0 if R0 is None else math.atan2(R0[1, 0], R0[0, 0])
-    t = np.zeros(2) if t0 is None else np.asarray(t0, float).copy()
-    nd = normals(dst)
-    good = np.isfinite(nd[:, 0])
-    if good.sum() < 10:
-        return None
-    D, N = dst[good], nd[good]
-    gate = max_dist
-    for _ in range(iterations):
-        c, s_ = math.cos(th), math.sin(th)
-        R = np.array([[c, -s_], [s_, c]])
-        cur = src @ R.T + t
-        d2 = ((cur[:, None, :] - D[None, :, :]) ** 2).sum(-1)
-        j = d2.argmin(1)
-        keep = np.sqrt(d2[np.arange(len(cur)), j]) < gate
-        if keep.sum() < 10:
-            return None
-        n, q, p, pc = N[j[keep]], D[j[keep]], src[keep], cur[keep]
-        r = ((pc - q) * n).sum(1)
-        dR = np.c_[-s_ * p[:, 0] - c * p[:, 1], c * p[:, 0] - s_ * p[:, 1]]   # d(R p)/d theta
-        J = np.c_[n[:, 0], n[:, 1], (dR * n).sum(1)]
-        dx = np.linalg.lstsq(J, -r, rcond=None)[0]
-        t += dx[:2]
-        th += dx[2]
-        gate = max(gate * 0.7, 0.05)
-        if np.abs(dx).max() < 1e-5:
-            break
-    c, s_ = math.cos(th), math.sin(th)
-    R = np.array([[c, -s_], [s_, c]])
-    cur = src @ R.T + t
-    d2 = ((cur[:, None, :] - D[None, :, :]) ** 2).sum(-1)
-    j = d2.argmin(1)
-    q, n = D[j], N[j]
-    return R, t, cur, cur - ((cur - q) * n).sum(1)[:, None] * n   # foot points on the lines
+def _points(scan, cfg):
+    ranges = np.asarray(scan.ranges, dtype=float)
+    angles = scan.angle_min + scan.mount_yaw + np.arange(len(ranges)) * scan.angle_increment
+    valid = (np.isfinite(ranges) & (ranges >= max(scan.range_min, cfg.min_range))
+             & (ranges <= min(scan.range_max, cfg.max_range)))
+    r = np.where(valid, ranges, np.nan)
+    return np.column_stack((r * np.cos(angles), r * np.sin(angles))) + scan.mount_xy
 
 
-def scan_velocity(old_pts, new_pts, dt, cfg, guess=(0.0, 0.0, 0.0)):
-    """Chassis velocity (vx, vy, wz) from two scans dt apart, or (None, reason)."""
-    if len(old_pts) < cfg.min_points or len(new_pts) < cfg.min_points:
+def _normals(points, circular, cfg):
+    before = points - np.roll(points, 1, axis=0)
+    after = np.roll(points, -1, axis=0) - points
+    tangent = before + after
+    length = np.hypot(*tangent.T)
+    good = ((length > 1e-4) & (np.hypot(*before.T) < cfg.max_surface_gap)
+            & (np.hypot(*after.T) < cfg.max_surface_gap))
+    if not circular:
+        good[[0, -1]] = False
+    return np.column_stack((-tangent[:, 1], tangent[:, 0])) / np.where(good, length, np.nan)[:, None]
+
+
+def _correspondences(source, target, normals, old, circular, delta, offsets, limit):
+    rotated = source @ rotation(delta[2]).T
+    moved = rotated + delta[:2]
+    x, y = (moved - old.mount_xy).T
+    bearing = np.arctan2(y, x) - old.mount_yaw - old.angle_min
+    # Wrap around the centre of the reference sweep, including partial spans.
+    centre = (len(target) - 1) * old.angle_increment / 2
+    bearing = (bearing - centre + math.pi) % math.tau - math.pi + centre
+    bins = np.rint(bearing / old.angle_increment).astype(int)[:, None] + offsets
+    if circular:
+        bins %= len(target)
+        valid = np.isfinite(normals[bins, 0])
+    else:
+        valid = (bins >= 0) & (bins < len(target))
+        bins = np.clip(bins, 0, len(target) - 1)
+        valid &= np.isfinite(normals[bins, 0])
+    dx = moved[:, None, 0] - target[bins, 0]
+    dy = moved[:, None, 1] - target[bins, 1]
+    distances = dx ** 2 + dy ** 2
+    distances[~valid] = np.inf
+    cols = distances.argmin(axis=1)
+    rows = np.flatnonzero(distances[np.arange(len(source)), cols] < limit ** 2)
+    cols = cols[rows]
+    n = normals[bins[rows, cols]]
+    residual = dx[rows, cols] * n[:, 0] + dy[rows, cols] * n[:, 1]
+    lever = rotated[rows]
+    jacobian = np.column_stack((n, lever[:, 0] * n[:, 1] - lever[:, 1] * n[:, 0]))
+    return residual, jacobian
+
+
+def _twist(delta, dt):
+    # SE(2) log: undo the arc swept by a constant body twist over the pair.
+    half = delta[2] / 2
+    scale = half / math.sin(half) if abs(half) > 1e-6 else 1.0
+    return np.r_[scale * (rotation(-half) @ delta[:2]), delta[2]] / dt
+
+
+def match_scans(old, new, cfg, guess=(0., 0., 0.)):
+    """Fit new base into old base; return motion plus a diagnostic reason."""
+    dt = new.midpoint - old.midpoint
+    if not cfg.interval_s <= dt <= cfg.max_interval_s:
+        return None, "scan gap"
+    for scan in (old, new):
+        if (len(scan.ranges) < cfg.min_points or scan.angle_increment <= 0
+                or not np.isfinite([scan.angle_min, scan.angle_increment, scan.mount_yaw,
+                                    *scan.mount_xy]).all()):
+            return None, "invalid scan"
+    target = _points(old, cfg)
+    circular = math.isclose(len(target) * old.angle_increment, math.tau,
+                            abs_tol=0.01 * old.angle_increment)
+    normals = _normals(target, circular, cfg)
+    points = _points(new, cfg)
+    stride = math.ceil(len(points) / cfg.max_points)
+    source = points[::stride]
+    source = source[np.isfinite(source[:, 0])]
+    if min(len(source), np.count_nonzero(np.isfinite(normals[:, 0]))) < cfg.min_points:
         return None, "few points"
-    vx, vy, wz = guess
-    th = wz * dt
-    R0 = np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])
-    res = icp(new_pts, old_pts, R0, (vx * dt, vy * dt), cfg.iterations)
-    if res is None:
-        return None, "no match"
-    R, t, cur, ref = res
-    err = np.hypot(*(cur - ref).T)
-    inl = err < cfg.inlier_dist
-    frac = float(inl.mean())
-    if frac < cfg.min_inlier_frac:
-        return None, f"inliers {frac:.2f}"
-    rms = float(np.sqrt(np.mean(err[inl] ** 2)))
-    if rms > cfg.max_rms:
-        return None, f"rms {rms:.3f}"
-    if normal_ratio(old_pts) < cfg.min_eig_ratio:
-        return None, "degenerate"
-    v = t / dt
-    if math.hypot(*v) > cfg.max_speed:
-        return None, "too fast"
-    return (float(v[0]), float(v[1]), math.atan2(R[1, 0], R[0, 0]) / dt), f"ok {frac:.2f}/{rms:.3f}"
+
+    offsets = np.arange(-cfg.beam_search, cfg.beam_search + 1)
+    scale = np.array([1., 1., 1. / cfg.yaw_scale_m])
+    delta = np.asarray(guess) * dt               # wheel prior for correspondence search only
+    delta = np.clip(delta, -0.5 * np.array([cfg.max_speed, cfg.max_speed, cfg.max_yaw_rate]) * dt,
+                    0.5 * np.array([cfg.max_speed, cfg.max_speed, cfg.max_yaw_rate]) * dt)
+    for _ in range(cfg.iterations):
+        r, j = _correspondences(source, target, normals, old, circular, delta, offsets,
+                                cfg.correspondence_m)
+        if len(r) < cfg.min_points:
+            return None, "few correspondences"
+        j *= scale
+        # Huber weights reduce the influence of a secondary surface or moving returns.
+        weights = cfg.huber_m / np.maximum(cfg.huber_m, np.abs(r))
+        jt = j.T * weights
+        eigen, axes = np.linalg.eigh(jt @ j)
+        if eigen[0] <= cfg.singular_eigen_ratio * eigen[-1]:
+            return None, "singular geometry"
+        inverse = np.where(eigen >= cfg.weak_eigen_ratio * eigen[-1], 1 / eigen, 0.)
+        step = scale * (axes @ (-inverse * (axes.T @ (jt @ r))))
+        delta += step
+        if np.max(np.abs(step)) < cfg.convergence:
+            break
+
+    r, j = _correspondences(source, target, normals, old, circular, delta, offsets, cfg.inlier_m)
+    good = np.abs(r) < cfg.inlier_m
+    if np.count_nonzero(good) < max(cfg.min_points, cfg.min_inlier_fraction * len(source)):
+        return None, "few inliers"
+    rms2 = float(np.mean(r[good] ** 2))
+    if rms2 > cfg.max_rms_m ** 2:
+        return None, "large residual"
+    j = j[good] * scale
+    eigen, axes = np.linalg.eigh(j.T @ j)
+    ratio = float(eigen[0] / eigen[-1])
+    if ratio <= cfg.singular_eigen_ratio:
+        return None, "singular geometry"
+    if abs(delta[2]) > cfg.max_yaw_rate * dt:
+        return None, "yaw rate limit"
+    twist = _twist(delta, dt)
+    if math.hypot(*twist[:2]) > cfg.max_speed:
+        return None, "speed limit"
+
+    # Residual variance / Hessian plus an empirical floor for correlated returns.
+    variance = max(rms2, 0.005 ** 2) / eigen
+    variance[eigen < cfg.weak_eigen_ratio * eigen[-1]] += (cfg.max_speed * dt) ** 2
+    axes *= scale[:, None]
+    pose_cov = (axes * variance) @ axes.T
+    # Propagate the full covariance through the small SE(2) log.
+    d = np.eye(3) * 1e-5
+    jac = np.column_stack([(_twist(delta + e, dt) - _twist(delta - e, dt)) / 2e-5 for e in d])
+    cov = jac @ pose_cov @ jac.T + np.diag(np.square([cfg.linear_sigma, cfg.linear_sigma, cfg.yaw_sigma]))
+    return ScanMotion(old.midpoint, new.midpoint, twist, cov, ratio), "ok"

@@ -10,7 +10,7 @@
 //     u = vx - wz * y_i,   v = vy + wz * x_i      (velocity of the steering axis)
 //     a_t = the angle the drive would command (rover_core/swerve.py): of the
 //           heading h and h + 180 deg (wheel spinning backward), the one inside
-//           +-90 deg closest to a_{t-1}; a heading up to `seam` past a limit is
+//           the servo interval closest to a_{t-1}; a heading up to `seam` past a limit is
 //           held at the limit. So crossing the +-90 deg seam costs the real
 //           ~180 deg swing, not the 2 deg a folded angle would suggest.
 // cost += weight * sum_t s_t * |a_t - a_{t-1}|^power,  s_t = min(1, speed / ref_speed)
@@ -25,6 +25,7 @@
 #include "nav2_mppi_controller/critic_function.hpp"
 #include "nav2_mppi_controller/models/state.hpp"
 #include "pluginlib/class_list_macros.hpp"
+#include "steering_heading.hpp"
 
 namespace mppi::critics
 {
@@ -42,6 +43,9 @@ public:
     getParam(seam_deg_, "seam_deg", 12.0);
     getParam(wheel_x_, "wheel_x", std::vector<double>{0.13975, 0.13975, -0.13975, -0.13975});
     getParam(wheel_y_, "wheel_y", std::vector<double>{0.121, -0.121, 0.121, -0.121});
+    getParam(steer_min_, "steer_min", std::vector<double>{});
+    getParam(steer_max_, "steer_max", std::vector<double>{});
+    getParam(infeasible_weight_, "infeasible_weight", 0.0f);
     if (wheel_x_.size() != wheel_y_.size()) {
       RCLCPP_ERROR(logger_, "SwerveSteerCritic: configure matching wheel_x and wheel_y arrays");
     }
@@ -54,7 +58,12 @@ public:
     if (!enabled_ || wheel_x_.size() != wheel_y_.size() || ref_speed_ <= 0.0f) {
       return;
     }
-    const float seam = static_cast<float>(seam_deg_ * M_PI / 180.0);
+    const bool calibrated = !steer_min_.empty() || !steer_max_.empty();
+    if (calibrated &&
+      (steer_min_.size() != wheel_x_.size() || steer_max_.size() != wheel_x_.size())) {
+      return;
+    }
+    const float seam = static_cast<float>(seam_deg_) * rover_mppi::pi / 180.0f;
     const auto & vx = data.state.vx;
     const auto & vy = data.state.vy;
     const auto & wz = data.state.wz;
@@ -63,14 +72,24 @@ public:
     const float wz0 = data.state.speed.angular.z;
     for (size_t w = 0; w < wheel_x_.size(); ++w) {
       const float x = wheel_x_[w], y = wheel_y_[w];
+      const float lo = calibrated ? steer_min_[w] : -rover_mppi::pi / 2.0f;
+      const float hi = calibrated ? steer_max_[w] : rover_mppi::pi / 2.0f;
+      if (lo > hi) {
+        continue;
+      }
       float a0 = 0.0f;
-      const float s0 = steer(vx0 - wz0 * y, vy0 + wz0 * x, 0.0f, true, seam, a0);
+      const float s0 = steer(vx0 - wz0 * y, vy0 + wz0 * x, 0.0f, true, seam, lo, hi, a0);
       for (size_t b = 0; b < batch; ++b) {
         float a_prev = a0, s_prev = s0, c = 0.0f;
+        size_t infeasible = 0;
         bool have = s0 > 0.0f;
         for (size_t t = 0; t < steps; ++t) {
           float a;
-          const float s = steer(vx(b, t) - wz(b, t) * y, vy(b, t) + wz(b, t) * x, a_prev, have, seam, a);
+          const float s = steer(vx(b, t) - wz(b, t) * y, vy(b, t) + wz(b, t) * x,
+            a_prev, have, seam, lo, hi, a);
+          if (s < 0.0f) {
+            ++infeasible;
+          }
           if (s > 0.0f) {
             if (have) {
               const float d = std::fabs(a - a_prev);
@@ -82,54 +101,35 @@ public:
             have = true;
           }
         }
-        data.costs(b) += weight_ * c / static_cast<float>(steps);
+        data.costs(b) += (weight_ * c + infeasible_weight_ * infeasible) / static_cast<float>(steps);
       }
     }
   }
 
 private:
   // Angle the drive would command for wheel velocity (u, v) after `last`;
-  // returns min(1, speed / ref) or 0 when stopped (a is then `last`).
-  float steer(float u, float v, float last, bool have_last, float seam, float & a) const
+  // -1 means neither rolling direction can reach this step. A stopped wheel
+  // holds its last command, just as on the drive.
+  float steer(float u, float v, float last, bool have_last, float seam,
+    float lo, float hi, float & a) const
   {
     const float sp = std::hypot(u, v);
     a = last;
     if (sp < 1e-3f) {
       return 0.0f;
     }
-    const float h = std::atan2(v, u);
-    const float lim = static_cast<float>(M_PI_2);
-    float best = 1e9f;
-    for (float cand : {h, wrap(h + static_cast<float>(M_PI))}) {
-      float st = cand;
-      if (std::fabs(cand) > lim + 1e-6f) {
-        const float clamped = std::copysign(lim, cand);
-        if (!have_last || std::fabs(wrap(cand - clamped)) > seam ||
-          std::fabs(clamped - last) > seam)
-        {
-          continue;
-        }
-        st = clamped;
-      }
-      const float cost = have_last ? std::fabs(st - last) : std::fabs(st);
-      if (cost < best) {
-        best = cost;
-        a = st;
-      }
+    if (!rover_mppi::steering_heading(std::atan2(v, u), lo, hi, last, have_last, seam, a)) {
+      return -1.0f;
     }
     return std::min(1.0f, sp / ref_speed_);
-  }
-
-  static float wrap(float a)
-  {
-    return std::atan2(std::sin(a), std::cos(a));
   }
 
   int power_{1};
   float weight_{2.0f};
   float ref_speed_{0.05f};
   double seam_deg_{12.0};
-  std::vector<double> wheel_x_, wheel_y_;
+  float infeasible_weight_{0.0f};
+  std::vector<double> wheel_x_, wheel_y_, steer_min_, steer_max_;
 };
 
 }  // namespace mppi::critics

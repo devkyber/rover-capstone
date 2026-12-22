@@ -5,12 +5,12 @@ estimator:
   ros__parameters:
     # MPU-9250 mounting in chassis_link: roll, pitch, yaw (deg) that turn the
     # sensor axes into chassis axes, and the sensor position (m).
-    # Mounted (operator, 2026-12-09): printed +Y forward, +X to the right,
-    # chip up, so the sensor is turned -90 deg about z.
-    imu_rpy_deg: [0.0, 0.0, -90.0]
+    # Printed +Y forward, +X right, chip up. Roll and pitch fitted on
+    # the parked Step D/E captures (2026-12-12). Sensor roll includes a
+    # small trim to center the replayed chassis pitch range. Yaw is set
+    # by the board axes.
+    imu_rpy_deg: [6.467, -0.754, -90.0]
     imu_position: [0.0, 0.0, 0.0]    # PLACEHOLDER: measure on the chassis
-    use_mag: false                    # needs a hard/soft-iron calibration first
-    publish_tf: true                  # odom -> base_link -> chassis_link
     odom_frame: odom
     base_frame: base_link
     chassis_frame: chassis_link

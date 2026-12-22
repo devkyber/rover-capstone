@@ -5,16 +5,23 @@
   <description>LDROBOT D800 2D LiDAR: serial packet parser and LaserScan node.</description>
   <maintainer email="devkyber@users.noreply.github.com">devkyber</maintainer>
   <license>Proprietary</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+  <build_depend>nlohmann-json-dev</build_depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_components</depend>
   <exec_depend>rclpy</exec_depend>
-  <exec_depend>sensor_msgs</exec_depend>
+  <depend>sensor_msgs</depend>
   <exec_depend>std_msgs</exec_depend>
-  <exec_depend>geometry_msgs</exec_depend>
-  <exec_depend>rover_interfaces</exec_depend>
+  <depend>geometry_msgs</depend>
+  <depend>rover_interfaces</depend>
   <exec_depend>python3-numpy</exec_depend>
-  <exec_depend>tf2_ros</exec_depend>
+  <depend>tf2_ros</depend>
   <exec_depend>python3-serial</exec_depend>
   <test_depend>python3-pytest</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>ament_cmake_test</test_depend>
   <export>
-    <build_type>ament_python</build_type>
+    <build_type>ament_cmake</build_type>
   </export>
 </package>

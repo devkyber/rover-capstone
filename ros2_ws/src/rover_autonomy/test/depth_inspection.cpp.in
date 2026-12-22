@@ -1,0 +1,168 @@
+#include "depth_scene.hpp"
+#include "recovery_view.hpp"
+#include <iomanip>
+#include <sstream>
+#include <deque>
+namespace rover_autonomy::recovery {
+constexpr int64_t second_ns=1000000000;
+struct Sim {
+  using Twist=Velocity;
+  double t=0,odom_speed_=0.,odom_yaw_rate_=0.,age_=0.;
+  bool slide_=false,use_depth_=true,axis_=false;
+  double sensor_timeout_=.35;
+  std::string block_reason_;
+  std::optional<double> want_since_;
+  double steady(){return t;}
+  std::string blocked(double)const{return {};}
+  bool active_mission()const{return goal_active_;}
+  Velocity planar(Twist v){return v;}
+@DEMAND@
+  struct Clock{int64_t stamp;int64_t nanoseconds(){return stamp;}};
+  Clock now(){return {int64_t(t*second_ns)};}
+  struct Header {
+    int64_t stamp; std::string frame_id;
+    Header(int64_t ns,std::string frame="odom"):stamp(ns),frame_id(std::move(frame)){}
+  };
+  struct PointCloud2 {Header header; Points points;};
+  std::string odom_="odom";
+  int64_t stamp(const Header & h){return h.stamp;}
+  double expiry(const Header & h,double life,double){return double(h.stamp)/second_ns+life;}
+  std::optional<Points> cloud_xy(const PointCloud2 & msg,bool){return msg.points;}
+  std::array<std::deque<std::pair<int64_t,Points>>,2> pending_;
+  void lease(const Points&){}
+  void event(const std::string &e){std::cout<<"  "<<t<<" "<<e<<" x="<<odom_pose_->position.x<<std::endl;}
+  double fence_until_=-inf, retry_=-inf,monitor_timeout_=.65,cooldown_=8.,view_wait_=2.5,
+    margin_=.04,voxel_=.05,speed_=.06,turn_speed_=.38,nav_until_=-inf;
+  int64_t cancel_stamp_=0;
+  bool goal_active_=true;
+  XY last_demand_{};
+  double demand_yaw_{}, view_horizon_{1.2};
+  std::optional<CameraView> camera_=CameraView{{.21,0},0.,.45,.85*(319.5/400.)};
+  std::optional<double> blocked_at_;
+  std::optional<Pose> odom_pose_=Pose{};
+  struct Snapshot {int64_t stamp; double until; Points full, candidates;};
+  std::optional<Snapshot> snapshot_;
+  std::optional<Points> arc_targets(double){return {};}
+  Points depth_points(double) const {return guard;}
+  Points points_{{4,0},{-4,0},{0,4},{0,-4}},guard,drops;
+  std::vector<double> view_headings_;
+  Wheels wheels_;
+  XY monitor_half(){return {.32,.30};}
+  XY half_{.255,.270};
+  TerrainConfig terrain_;
+  Grid patch;
+  Twist out{};
+  bool moving(Twist v){return v.speed()>.0001 || std::abs(v.yaw)>.0001;}
+  Twist twist(Velocity v){return v;}
+  std::pair<Twist,std::string> apply_floor(Twist v,double){
+    auto [s,state]=floor_policy(&patch,v,half_,false,unknown_speed,terrain_,wheels_,age_);
+    return {{s*v.x,s*v.y,s*v.yaw},s?"":"floor"};
+  }
+  void send(Twist v,bool=false){
+    double s=swept_limit(guard,v,monitor_half(),terrain_,age_);
+    s=std::min(s,wheel_swept_limit(guard,v,wheels_,terrain_,age_));
+    s=std::min(s,drop_motion_limit(drops,v,monitor_half().norm(),terrain_));
+    out={s*v.x,s*v.y,s*v.yaw};
+  }
+  Sim(){
+    for (const auto &w:d::self_wheel_geometry)wheels_.push_back({{w[0],w[1]},w[2],d::radians(w[3]),d::radians(w[4])});
+    for(double h:headings(false)){
+      const auto [x,y]=direction(h);
+      auto v=limit_twist({x,y,0.},wheels_);
+      if(std::abs(v.x-x)+std::abs(v.y-y)<1e-6)view_headings_.push_back(h);
+    }
+  }
+@STATE@
+@JOIN@
+@OBJECTS@
+@METHODS@
+@SMOOTHED@
+
+};
+// Astra 16 turn/return, blackout, partial-floor and immediate handover probes.
+void probe(double face,double turn,bool present,bool hand=false,bool partial=false,int scene=0){
+  d::Config cfg;
+  d::Pipeline pipeline(cfg,3,d::XY(.255,.27),false);
+  Sim sim; auto &pose=*sim.odom_pose_;
+  constexpr double dt=.10;
+  int reversals=0,lateral_reversals=0,idle=0,longest=0,stopped=0;
+  double prior=0.,prior_y=0.; std::vector<double> jerk_x,jerk_y;XY prev{},acc{};
+  for(int i=-55;i<=100;i++){
+    sim.t=7.+i*dt;
+    bool blind=i>=-20;
+    if(hand && i<0)pose.position.x=.36*std::clamp((i+50)/30.,0.,1.); if(i<=0)pose.yaw=turn*std::max(0,10-std::abs(i+10))*.1;
+    auto frame=capture(sim.t,{pose.position.x,pose.position.y},face,pose.yaw,!blind||present,blind && !partial);
+    if(partial && blind){
+      auto pixels = std::make_shared<std::vector<float>>(640*480);
+      for(int y=0;y<480;y++)for(int x=0;x<640;x++) (*pixels)[640*y+x]=(x>95&&x<545)?0.f:frame.image.raw(x,y);
+      frame.image.data=std::shared_ptr<const uint8_t>(pixels,reinterpret_cast<const uint8_t *>(pixels->data()));
+    }
+    if(scene) {
+      std::vector<float> ranges(1800,5.f);
+      const double step=2*pi/ranges.size();
+      if(scene==1 || scene==2) {
+        const auto post=pose.local({1.10,scene==1 ? .38 : -.38});
+        const auto j=(int(std::round(std::atan2(post.y,post.x)/step))+1800)%1800;
+        ranges[j]=float(post.norm());
+      }
+      sim.points_.clear();
+      for(size_t j=0;j<ranges.size();++j)sim.points_.push_back(direction(j*step)*ranges[j]);
+      auto laser=frame.base;laser.translation.z()=.12;
+      pipeline.memory().clear_scan({sim.t-.001,0.,step,.05,25.,ranges,laser});
+    }
+    auto result=pipeline.update(frame);
+    auto &mem=pipeline.memory();
+    auto obj=mem.snapshot();
+    if(i==-21)require(!obj.empty(),"shoe must be confirmed before occlusion");
+    auto keys=mem.candidates(result.guard.braking.keys,sim.t);
+    Points cand,full;
+    for(auto k:keys){auto p=d::centre(k,cfg.voxel);cand.push_back({p.x(),p.y()});}
+    for(auto p:result.guard.measured.points)full.push_back(pose.world({p.x(),p.y()}));
+    full.insert(full.end(),cand.begin(),cand.end());
+    if(i<0)continue;
+    require(!obj.empty(),"unresolved shoe must remain in planning after turn/return");
+    if(blind && !partial)require(result.guard.measured.points.empty(),"blackout cannot cast current measurement votes");
+    if(scene==3 || scene==4)full.push_back({1.10,scene==3 ? .38 : -.38});
+    if(scene!=5 || i==0)sim.snapshot_=Sim::Snapshot{sim.now().nanoseconds(),sim.t+.35,full,cand};
+    sim.guard.clear();sim.drops.clear();
+    for(auto p:result.guard.braking.points)sim.guard.push_back({p.x(),p.y()});
+    for(auto p:mem.drop_snapshot())sim.drops.push_back(pose.local({p.x(),p.y()}));
+    if(scene==3 || scene==4)sim.guard.push_back(pose.local({1.10,scene==3 ? .38 : -.38}));
+    auto &p=result.patch;sim.patch={p.width,p.height,d::patch_resolution,{p.x,p.y},p.values};
+    if(i==0)std::cout<<"face="<<face<<" turn="<<turn<<" present="<<present<<" hand="<<hand<<" partial="<<partial<<" grid="<<obj.size()<<" guard="<<sim.guard.size()<<" candidates="<<cand.size()<<std::endl;
+    if(!sim.view_exclusive(sim.t)){
+      const auto ask=limit_twist(hand&&i>=2?Velocity{0.,.12,0.}:Velocity{.12,0.,0.},sim.wheels_); sim.last_demand_={ask.x,ask.y};sim.nav_until_=sim.t+.35;
+      sim.send(sim.apply_floor(ask,sim.t).first,false);
+    }
+    sim.tick_view(sim.t);
+    auto v=sim.out; if(hand&&i>=2&&std::abs(v.y)>.01){require(i==2,"new lateral demand must hand over immediately");std::cout<<" new goal lateral response delay="<<(i-2)*dt<<std::endl;break;}
+    if(std::abs(v.x)>.01){reversals+=prior*v.x<0;prior=v.x;}
+    if(std::abs(v.y)>.01){lateral_reversals+=prior_y*v.y<0;prior_y=v.y;}
+    if(v.speed()<.03){++stopped;++idle;}else idle=0;
+    longest=std::max(longest,idle);
+    XY vel{v.x,v.y}; auto next=(vel-prev)*10.;if(i>=2){jerk_x.push_back(std::abs(next.x-acc.x)*10.);jerk_y.push_back(std::abs(next.y-acc.y)*10.);}prev=vel;acc=next;sim.odom_speed_=v.speed();sim.odom_yaw_rate_=v.yaw;
+    pose.position=pose.world({dt*v.x,dt*v.y});pose.yaw+=dt*v.yaw;
+    require(v.speed()>=.03,"inspection must not add an idle or stop-go segment");
+    require(reversals==0,"inspection must not reverse the demanded travel");
+    require(lateral_reversals==0,"inspection must not oscillate laterally");
+    bool intersects=pose.position.x+.21>.92 && std::abs(pose.position.y)<.26;
+    require(!intersects,"unverified shoe crossing or contact");
+    if(intersects||i==100){
+      require(pose.position.x>=.472237-1.e-6,"forward progress must match base 265851a");
+      auto lateral_jerk=jerk_y;
+      std::sort(lateral_jerk.begin(),lateral_jerk.end());
+      require(lateral_jerk[size_t(.95*(lateral_jerk.size()-1))]<=1.e-6,
+        "lateral jerk must match base 265851a");
+      std::sort(jerk_x.begin(),jerk_x.end());std::sort(jerk_y.begin(),jerk_y.end()); require(jerk_x[size_t(.95*(jerk_x.size()-1))]<=.77 && jerk_y[size_t(.95*(jerk_y.size()-1))]<=.77,"inspection jerk must not exceed the Astra base probe"); std::cout<<" jerk95="<<jerk_x[size_t(.95*(jerk_x.size()-1))]<<","<<jerk_y[size_t(.95*(jerk_y.size()-1))]<<"  t="<<sim.t<<" x="<<pose.position.x<<" y="<<pose.position.y<<" yaw="<<pose.yaw<<" crossing="<<intersects<<" contact="<<(intersects&&present)<<" guard="<<sim.guard.size()<<" votes="<<result.guard.measured.points.size()<<" unresolved="<<cand.size()<<" reversals="<<reversals<<" idle="<<longest*dt<<" stopped="<<double(stopped)/(i+1)<<std::endl;
+      break;
+    }
+  }
+}
+}
+int main(){try {
+#ifdef ROVER_MIXED_INSPECTION
+  for(double face:{1.,-1.})for(int scene:{1,2,3,4,5})r::probe(face,.36,true,false,false,scene);
+#else
+  for(double face:{1.,-1.}){r::probe(face,.36,true);r::probe(face,.36,false);r::probe(face,0.,true);r::probe(face,.36,true,false,true);r::probe(face,.36,true,true);}
+#endif
+} catch(const std::exception &e){std::cerr<<e.what()<<std::endl; return 1;}}

@@ -1,6 +1,7 @@
 """Faults on the in-memory servo bus, using the production drive node."""
 import math
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -97,6 +98,8 @@ def test_repeated_transfer_failures_inhibit_and_discard_old_commands(drive, monk
     old_input(forward())
     drive._cycle()
     assert any(velocities(drive))
+    success = drive._last_wheel_write
+    assert success["moving"] and success["request_moving"] and success["source"] == "nav"
     writes = []
     original_write = old.sync_write4
 
@@ -118,6 +121,7 @@ def test_repeated_transfer_failures_inhibit_and_discard_old_commands(drive, monk
         monkeypatch.setattr(old, "read_state", broken_read)
     for failures in (1, 2):
         drive._cycle()
+        assert drive._last_wheel_write is success
         assert drive.ready and drive.bus is old and drive._bus_failures == failures
         assert velocities(drive) == [0] * 4
         assert all(s.torque for s in old.servos.values())
@@ -159,10 +163,19 @@ def test_failed_zero_velocity_escalates_without_retry(drive, monkeypatch):
     assert "zero velocity" in drive.error and not any(s.torque for s in bus.servos.values())
 
 
-def test_nav_expiry_and_estop_require_fresh_commands(drive):
+def test_nav_expiry_and_estop_require_fresh_commands(drive, monkeypatch):
+    from rover_drive import controller, drive_node
+
+    clock = Mock()
+    clock.monotonic.return_value = 0.0
+    monkeypatch.setattr(controller, "time", clock)
+    monkeypatch.setattr(drive_node, "time", clock)
     old = drive._cmd_subs[1].callback
     old(forward())
-    drive.drive._stamp -= drive.nav_timeout_s
+    clock.monotonic.return_value = math.nextafter(drive.nav_timeout_s, 0.)
+    drive._cycle()
+    assert drive._source == "nav" and any(velocities(drive))
+    clock.monotonic.return_value = drive.nav_timeout_s
     drive._cycle()
     assert drive._source == "nav_timeout" and not any(velocities(drive))
     drive._on_estop(Bool(data=True))
@@ -170,10 +183,11 @@ def test_nav_expiry_and_estop_require_fresh_commands(drive):
     old(forward())
     drive._cycle()
     assert not any(velocities(drive))
+    clock.monotonic.return_value = 1.0
     drive._cmd_subs[0].callback(forward())
     drive._cycle()
     assert drive._source == "teleop" and any(velocities(drive))
-    drive.drive._stamp -= drive.teleop_timeout_s
+    clock.monotonic.return_value = 1.0 + drive.teleop_timeout_s
     drive._cycle()
     assert drive._source == "teleop_timeout" and not any(velocities(drive))
 

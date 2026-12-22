@@ -1,0 +1,15 @@
+OpenCV Zoo NanoDet 416×416 ONNX
+
+The ONNX is distributed by OpenCV Zoo under Apache License 2.0, which
+applies to all files in the upstream model directory. OpenCV Zoo credits
+Sri Siddarth Chakaravarthy for the integration and RangiLyu for NanoDet.
+
+Model directory:
+https://github.com/opencv/opencv_zoo/tree/main/models/object_detection_nanodet
+
+Upstream ONNX:
+https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/object_detection_nanodet/object_detection_nanodet_2022nov.onnx
+
+The package exporter fixes the image input shape and infers tensor shapes
+without changing the weights. See tools/export_people_onnx.py for the pinned
+Git LFS object SHA-256 and offline package export.

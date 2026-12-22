@@ -2,7 +2,9 @@ import math
 
 import numpy as np
 
-from rover_autonomy.escape import choose_heading, free_distance, scan_change
+from rover_autonomy.escape import (choose_heading, drop_free_distance, free_distance, lethal_points,
+                                  mapped_free_distance, scan_change)
+from rover_autonomy.terrain import SWEEP_PADDING_M, TerrainConfig, drop_motion_limit
 
 HL, HW, M = 0.21, 0.26, 0.04
 
@@ -22,6 +24,40 @@ def test_touching_point_must_move_away():
     pts = np.array([[0.20, 0.0]])                  # touching the front face
     assert free_distance(pts, 0.0, HL, HW, M) == 0.0
     assert free_distance(pts, math.pi, HL, HW, M) > 0.3
+
+
+def test_lethal_cell_on_camera_blind_side_changes_escape_direction():
+    grid = np.zeros((20, 20), dtype=np.int8)
+    grid[5, 10] = 100
+    grid[10, 15] = 99
+    points = lethal_points(grid, .05, (-.525, -.525), (0., 0., math.pi / 2), .9)
+    np.testing.assert_allclose(points, [[-.25, 0.]], atol=1e-12)
+    assert choose_heading([[1., 0.]], HL, HW, M, headings=(math.pi, 0.), map_points=points) == (0., .4)
+
+
+def test_lethal_start_can_separate_without_sweeping_in_new_map_cells():
+    inside = [[-.10, .20], [-.12, .10]]
+    assert mapped_free_distance(inside, -math.pi / 2, HL, HW, M, .20) == .20
+    assert mapped_free_distance(inside, math.pi, HL, HW, M, .20) == 0.
+    assert mapped_free_distance(inside + [[0., -.35]], -math.pi / 2, HL, HW, M, .20) == 0.
+
+
+def test_padded_monitor_overlap_disallows_parallel_slide_but_permits_retreat():
+    points = [[0.30, -0.02], [0.30, 0.0], [0.30, 0.02]]
+    assert free_distance(points, math.pi / 2, HL, HW, M) == 0.4
+    assert free_distance(points, math.pi / 2, .32, .30, M, physical_half=(HL, HW)) == 0.0
+    assert choose_heading(points, .32, .30, M, headings=(math.pi / 2, math.pi),
+                          physical_half=(HL, HW)) == (math.pi, 0.4)
+
+
+def test_padding_retreat_must_avoid_physical_footprint_for_entire_sweep():
+    physical = (.23, .18)
+    # Retreat from the front of the padded box also approaches the side of
+    # the physical box. Both endpoints clear the physical box, but the line crosses it.
+    heading = math.atan2(1, -1)
+    assert free_distance([[.215, .19]], heading, .24, .28, M) == 0.4
+    assert free_distance([[.215, .19]], heading, .24, .28, M, physical_half=physical) == 0.0
+    assert free_distance([[.22, .17]], math.pi, .32, .30, M, physical_half=physical) == 0.0
 
 
 def test_wedged_in_corner_slides_out_of_it():
@@ -51,6 +87,8 @@ def test_scan_change():
     assert scan_change(r, r + 0.003) < 0.01
     assert scan_change(r, r + 0.05) > 0.01
     assert scan_change(r, np.full(10, 2.0)) == math.inf
+    r[30:] = np.inf
+    assert scan_change(r, r) == math.inf
 
 
 def test_nearest_free_cell_from_lethal_centre():
@@ -79,6 +117,31 @@ def test_diagonal_away_from_centre_can_still_close_nearest_face():
 def test_empty_or_invalid_scan_does_not_grant_recovery():
     for points in ([], [[math.nan, 0.0]], [[0.0, math.inf]]):
         assert free_distance(points, 0, HL, HW, M) == 0
+
+
+def test_retained_lip_limits_heading_and_remaining_slide_before_wheel_contact():
+    points = np.array([[-1., 0.]])        # LiDAR favours the positive x heading
+    lips = np.array([[.40, .15]])        # outside the narrower body box
+    radius = .42
+    assert choose_heading(points, HL, HW, M, headings=(0., math.pi))[0] == 0.
+    assert choose_heading(points, HL, HW, M, headings=(0., math.pi),
+                          drop_points=lips, drop_radius=radius) == (math.pi, .4)
+    farther = np.array([[.60, 0.]])
+    assert math.isclose(drop_free_distance(farther, 0., radius, .4), .60-radius-SWEEP_PADDING_M)
+    assert drop_free_distance(farther, math.pi, radius, .4) == .4
+
+
+def test_drop_braking_limits_approach_and_turn_but_allows_retreat_and_open_floor():
+    cfg = TerrainConfig()
+    lip = np.array([[.42, 0.]])
+    def scale(points, vx, vy, wz):
+        return drop_motion_limit(points, vx, vy, wz, .42, cfg, 0.)
+
+    assert scale(lip, .2, 0., 0.) == 0.
+    assert scale(lip, 0., 0., .4) == 0.
+    assert scale(lip, -.2, 0., 0.) == 1.
+    assert scale(lip, 0., .2, 0.) == 1.
+    assert scale(lip[:0], .2, 0., .4) == 1.
 
 
 def test_wall_exception_preserves_margin_for_independent_front_object():

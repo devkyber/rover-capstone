@@ -1,0 +1,141 @@
+﻿"""Offline Astra 22. Run via review22.py py('candidate','paired', D/'test_astra22.py').
+The test asserts the base wheel-write error count is never exceeded.
+"""
+from pathlib import Path
+import sys,ast,math,json,itertools,collections,statistics,importlib.util
+from types import SimpleNamespace as NS
+from xml.etree import ElementTree as ET
+import yaml, numpy as np
+from rover_core.swerve import body_twist, WheelMeasurement, Wheel
+from rover_estimation.estimator import Estimator,EstimatorConfig,GRAVITY
+D=Path(__file__).resolve().parent
+P=Path('ros2_ws/src/rover_drive')
+R=D/'candidate'
+sys.path.insert(0,str(R/P/'test'))
+import check_drive_equivalence as f
+import check_face_replay as replay
+f.REFERENCE=f.load_reference()
+bspec=importlib.util.spec_from_file_location('oldfix',D/'base'/P/'test/check_drive_equivalence.py')
+oldfix=importlib.util.module_from_spec(bspec)
+bspec.loader.exec_module(oldfix)
+builds=['base','candidate']
+def params(n):
+    cfg=yaml.safe_load((D/n/P/'config/rover.yaml').read_text(encoding='utf8'))['drive']['ros__parameters']
+    cfg.update(port='sim')
+    return cfg
+cfg=params('candidate')
+assert cfg['max_drive_raw']==70 and params('base')['max_drive_raw']==135
+def compare_mission():
+    for suite in ['missions','extras']:
+        def data(n):
+            return [(t.get('name'),t.find('failure') is None,[(v.get('name'),v.get('value')) for v in t.iter('property') if v.get('name')!='callback_wall_ms']) for t in ET.parse(D/(n+'-'+suite+'.xml')).iter('testcase')]
+        a,b=map(data,builds)
+        assert a==b
+        print(suite,len(a),'same outcomes and policy metrics, passed',sum(x[1] for x in a))
+        print('metrics',collections.Counter(p for x in a for p in x[2]))
+    for suite in ('common','telemetry','followup','docs'):
+        assert (D/('base-'+suite+'.log')).read_bytes()==(D/('candidate-'+suite+'.log')).read_bytes(),suite
+    print('common, telemetry, followup and docs traces identical')
+def native(n,config,events,sim):
+    x=D/n/'private/team/s17/portable_equivalence.exe'
+    if n=='base':
+        events=[(e[0],'flip',e[2],e[3]) if e[1]=='face' else (e[0],'manual',e[2]) if e[1]=='correction' else e for e in events]
+        return oldfix.native_trace(x,config,events,sim)
+    return f.native_trace(x,config,events,sim)
+def correction(click,recv,deliver,face):
+    # Real JS click payload contains no client time. Exercise the real server handler.
+    ui=next((R/'station').rglob('main.js')).read_text(encoding='utf8')
+    assert "sendControl({ type: 'flip', inverted: !(latest && latest.inverted) })" in ui
+    source=(R/P/'rover_drive/station_link.py').read_text(encoding='utf8')
+    assert 'durability=DurabilityPolicy.TRANSIENT_LOCAL' in source
+    cls=next(c for c in ast.parse(source).body if getattr(c,'name','')=='StationLink')
+    fn=next(c for c in cls.body if getattr(c,'name','')=='_on_message')
+    ns={'FaceCorrection':lambda:NS(header=NS())}
+    exec(compile(ast.Module([fn],type_ignores=[]),'station_link.py','exec'),ns)
+    cache=collections.deque(maxlen=1)
+    station=NS(event=lambda *_:None,pub_inv=NS(publish=cache.append),
+        get_clock=lambda:NS(now=lambda:NS(to_msg=lambda:round(recv*1e9))))
+    assert click<=recv<=deliver and recv-click<5
+    ns['_on_message'](station,None,{'type':'flip','inverted':face})
+    assert cache[-1].header.stamp==round(recv*1e9)
+    return (deliver,'correction',cache[-1].inverted,cache[-1].header.stamp)
+def aligned(axis,face):
+    cal=yaml.safe_load((R/'ros2_ws/src/rover_estimation/config/estimation.yaml').read_text(encoding='utf8'))['estimator']['ros__parameters']
+    e=Estimator(EstimatorConfig(),[],cfg['wheel_radius'],axis=axis,imu_rpy=np.deg2rad(cal['imu_rpy_deg']))
+    a=math.radians(135 if face else 45)
+    up=(math.sin(a),0.,math.cos(a)) if axis=='pitch' else (0.,math.sin(a),math.cos(a))
+    accel=e.R_ci.T@(np.array(up)*GRAVITY)
+    reports=[]
+    for i in range(501):
+        t=1+i/200.
+        e.add_imu(t,(0.,0.,0.),accel)
+        st=e.flip_status
+        assert st.state=='TRANSITION' and abs(st.up_z-up[2])<1.e-6
+        if i%10==0:
+            stamp=None if st.confirmed_at is None else round(st.confirmed_at*1e9)
+            reports.append((t,'face',st.inverted,3,stamp))
+            if i>=240:assert e.aligned and e.inverted==face
+    print('Aligned',axis,face,'first',reports[0],'after alignment',reports[24],'final',reports[-1],flush=True)
+    return reports
+def cases(axis):
+    for label,face,reports,begin in replay.scenarios(axis):
+        reports=[correction(r[3]*1e-9,r[3]*1e-9,r[0],r[2]) if r[1]=='correction' else r for r in reports]
+        yield '19-'+label,face,reports,begin
+    g=json.loads((D.parent/'a19review/flips.txt').read_text())
+    i=next(i for i,r in enumerate(g) if r[1]==3)
+    assert g[i-1][1]==0
+    gstart=[(round(.55+r[0]-g[i][0],7),'face',r[2],r[1],400000000) for r in g[i:] if r[0]<g[i][0]+1]
+    assert all(not r[2] and r[3]>=2 for r in gstart)
+    yield '19-G-old',False,[correction(.1,.1,.505,True)]+gstart,.56
+    for face in (False,True):
+        reports=aligned(axis,face)
+        cold=[r for r in reports if r[0]>=2.25]
+        yield 'alignment-cold-'+str(face),face,cold,2.26
+        yield 'alignment-latch-'+str(face),face,[correction(.3,.3,2.24,not face)]+cold,2.26
+        yield 'alignment-warm-'+str(face),face,[(.3,'face',not face,int(not face),300000000)]+reports,2.26
+    # Previously inverted, now physically upright; operator corrects before
+    # the estimator reports upright and a subsequent roll settles inverted.
+    # 2.07 s upstream delay (within the 5 s connection timeout), no DDS delay.
+    between=replay.reports(axis,'between')
+    assert between[0][2]==False and between[-1][2]==True and between[-1][-1]==2460000000
+    history=[(.30,'face',True,1,300000000)]+between
+    yield 'stale-before-bridge',True,history+[correction(.45,2.52,2.52,False)],2.53
+    yield 'stale-after-bridge',True,history+[correction(.45,.45,2.52,False)],2.53
+def sample(axis,src,case,face,reports,start,sim):
+    warmup=[(j/50,'cycle') for j in range(round(start*50))]
+    times=[round(start+.02*i,6) for i in range(50)]
+    commands=[e for t in times for e in (f.command(t,vy=.02,source=src),(t,'cycle'))]
+    events=sorted(warmup+reports+commands,key=lambda x:x[0])
+    oracle=sorted(warmup+[(0.,'correction',face,0)]+commands,key=lambda x:x[0])
+    rows={}
+    for n in builds:
+        config=dict(params(n),flip_axis=axis)
+        trace=native(n,config,events,sim)[-50:]
+        expected=native(n,config,oracle,sim)[-50:]
+        if n=='candidate':
+            ref=f.reference_trace(config,events,sim)[-50:]
+            assert all(f.equal(x[1:],y[1:]) and x[0]['inverted']==y[0]['inverted'] for x,y in zip(trace,ref,strict=True))
+        assert len(trace)==len(expected)==50
+        assert all(x[0]["ready"] and x[0]["source"]==src for x in trace+expected)
+        wrong=sum(x[2]!=y[2] for x,y in zip(trace,expected))
+        mapping=sum(x[0]['inverted']!=face for x in trace)
+        stops=sum(not x[0]['wheel_write']['moving'] for x in trace)
+        rows[n]=dict(wrong=wrong,face_errors=mapping,stops=stops,first=trace[0][2],last=trace[-1][2])
+        if sim:
+            wheels=[Wheel(k,w['x'],w['y'],w['offset']) for k,w in config['wheels'].items()]
+            motions=[body_twist([WheelMeasurement(w.name,*x[1][5*i:5*i+3]) for i,w in enumerate(wheels)],wheels,config['wheel_radius'],face,axis) for x in trace]
+            rows[n]['vx']=statistics.mean(x.twist.vx for x in motions[-25:])
+            rows[n]['vy']=statistics.mean(x.twist.vy for x in motions[-25:])
+    print(axis,src,case,'sim' if sim else 'fixed',[(x['wrong'],x['face_errors'],x['stops'],round(x.get('vx',0),4),round(x.get('vy',0),4)) for x in rows.values()],flush=True)
+    return rows
+def test_no_regression():
+    results={}
+    for axis in ('roll','pitch'):
+        for (name,face,reports,t0),src,sim in itertools.product(cases(axis),['nav','teleop'],[False,True]):
+            results[' '.join([name,axis,src,str(sim)])]=sample(axis,src,name,face,reports,t0,sim)
+    (D/'results.json').write_text(json.dumps(results,indent=1))
+    regressions=[k for k,r in results.items() if r['candidate']['wrong']>r['base']['wrong'] or r['candidate']['stops']>r['base']['stops']]
+    assert not regressions,collections.Counter(k.split()[0] for k in regressions)
+if __name__=='__main__':
+    compare_mission()
+    test_no_regression()

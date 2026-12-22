@@ -1,0 +1,44 @@
+﻿from paired import *
+import ast,threading,math,subprocess,shutil
+from types import SimpleNamespace as NS
+def evaluate(same_cap,packets):
+    bad=[]
+    for case in packets:
+        root=D/case['root'];i=int('wti17' in str(root))
+        src=(root/drv/'rover_drive/station_link.py').read_text()
+        cls=next(x for x in ast.parse(src).body if getattr(x,'name','')=='StationLink')
+        methods=[x for x in cls.body if getattr(x,'name','') in ['_drive','_on_message']]
+        env=dict(math=math,time=NS(monotonic_ns=lambda:10_000_000_000+round(t*1e9)),clock_epoch=lambda:'boot',Bool=NS,
+            FaceCorrection=lambda:NS(header=NS()),Twist=lambda:NS(linear=NS(),angular=NS()))
+        exec(compile(ast.Module(body=methods,type_ignores=[]),'station_link.py','exec'),env)
+        events=f.start(0.)
+        def send(m):
+            events.append((t,'correction',m.inverted if i else m.data,getattr(m,'face_stamp_ns',0)))
+        def drive(m):events.append(f.command(t,m.linear.x,m.linear.y,m.angular.z,source='teleop'))
+        cap=70 if same_cap else cfg[i]["max_drive_raw"]
+        vmax=round(cap*.229*2*math.pi/60*.104,3)
+        node=NS(event=lambda *_:None,_cmd={'estop':False},_lock=threading.Lock(),max_yaw_rate=1.,_drive_zero_sent=False,
+            _status={'max_speed':vmax},pub_cmd=NS(publish=drive),pub_inv=NS(publish=send),
+            get_clock=lambda:NS(now=lambda:NS(to_msg=lambda:t)))
+        node._drive=lambda *args:env['_drive'](node,*args)
+        for click,packet in case['packets']:
+            t=(click+5)/1000
+            env['_on_message'](node,None,packet)
+        events.extend((j/50,'cycle') for j in range(2,86))
+        events.sort(key=lambda e:e[0])
+        assert len([e for e in events if e[1]=='cmd'])==20
+        oracle=sorted(events+[(.51,'correction',True,10_510_000_000)],key=lambda e:e[0])
+        # Compare 50 moving writes, 0.72 through 1.70 s, on the same cap.
+        rows,truth=[native(i,e,cap=cap)[-50:] for e in [events,oracle]]
+        assert all(r[0]['wheel_write']['moving'] for r in rows+truth)
+        wrong=sum(raw(r)!=raw(ref) for r,ref in zip(rows,truth))
+        vx=np.mean([velocity(r[1],True)[0] for r in rows[-25:]])
+        print('base' if not i else 'S17g',cap,case['rtt'],'ms, click sent',any(e[1]=='correction' for e in events),'wrong',wrong,'of 50',raw(rows[0]),'expected',raw(truth[0]),'inverted vx',round(float(vx),4))
+        if wrong: bad.append((case['root'],cap,case['rtt'],wrong))
+    return bad
+def test_station():
+    node=shutil.which('node') or str(Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe')
+    packets=json.loads(subprocess.check_output([node,'station.mjs'],cwd=D))
+    bad=evaluate(False,packets)+evaluate(True,packets)
+    assert not bad,bad
+if __name__=='__main__':test_station()

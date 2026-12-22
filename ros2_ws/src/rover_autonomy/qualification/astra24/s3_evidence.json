@@ -1,0 +1,61 @@
+{
+  "grid": {
+    "stamp": 1797019195.6840665,
+    "frame": "map",
+    "resolution": 0.05000000074505806,
+    "width": 118,
+    "height": 100,
+    "origin": [
+      -1.6338211914196556,
+      -1.670304507941156,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  },
+  "goal": [
+    5.5,
+    0.4
+  ],
+  "goal_cell": [
+    142,
+    41
+  ],
+  "flat_index": 4980,
+  "wrapped_cell": [
+    24,
+    42
+  ],
+  "predicted_endpoint": [
+    -0.4088211731657332,
+    0.4546955237238115
+  ],
+  "plan_count": 39,
+  "endpoint_range": [
+    [
+      -0.4110392387956381,
+      -0.40882123075425625
+    ],
+    [
+      0.45469549484550953,
+      0.45469549484550953
+    ]
+  ],
+  "max_prediction_error": 0.0022180656300928893,
+  "upstream_sources": [
+    "https://raw.githubusercontent.com/ros-navigation/navigation2/humble/nav2_smac_planner/src/smac_planner_2d.cpp",
+    "https://raw.githubusercontent.com/ros-navigation/navigation2/humble/nav2_smac_planner/include/nav2_smac_planner/node_2d.hpp",
+    "https://raw.githubusercontent.com/ros-navigation/navigation2/humble/nav2_costmap_2d/src/costmap_2d.cpp"
+  ],
+  "checked_intermediate_on_recorded_grid": [
+    0.7411788439706022,
+    0.054695517763347024
+  ],
+  "pose_at_first_goal_status": [
+    0.318,
+    0.005,
+    0.255
+  ]
+}

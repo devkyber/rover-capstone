@@ -30,6 +30,16 @@ def steering_limits_required(radius, configured=False):
     return configured or radius >= D200_NOMINAL_RADIUS_M
 
 
+def configured_steering_limits(vehicle):
+    """Steering limits in the same units and encoder steps used by the drive."""
+    drive = SwerveDrive(
+        [WheelConfig(name=name, **wheel) for name, wheel in vehicle["wheels"].items()],
+        vehicle["wheel_radius"], vehicle.get("max_drive_raw", 70),
+        steer_asymmetric_limits=vehicle.get("steer_asymmetric_limits", False),
+        steer_outward_only=vehicle.get("steer_outward_only", False))
+    return [[w.name, w.x, w.y, w.offset, w.steer_min, w.steer_max] for w in drive.geometry]
+
+
 @dataclass
 class WheelConfig:
     name: str

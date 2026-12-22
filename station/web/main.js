@@ -13,9 +13,12 @@
 // on their own 20 Hz timer, whether or not anything was drawn.
 
 import { $, refreshColors, signed, fitCanvas, colors } from './util.js';
+import { SideTrial } from './side_trial.js';
+import { FinalCapture } from './final_capture.js';
 import { RoverLink } from './link.js';
 import { VideoView } from './video.js';
 import { DepthView } from './depth_view.js';
+import { ScoutLink } from './scout_link.js';
 import { JumperPanels } from './jumper.js';
 import { recordingDisplay } from './recording.js';
 import { VideoRecordingControls } from './video_recording.js';
@@ -280,14 +283,22 @@ const drive = new DriveInput({ pad: $('pad'), dot: $('pad-dot'),
     updateSpeedLimit();
   } });
 const link = new RoverLink({ onHello, onTelemetry, onStatus, onJumperResult: result => {
-  jumperPanel.onResult(result);
+  scout.onResult(link, result);
 }, onNav: msg => mapPanel.onMessage(msg) });
 const mapPanel = new MapPanel({ send: message => link.send(message),
   canControl, isLive: () => link.connected && fresh() });
+const sideTrial = new SideTrial(mapPanel, canControl && view !== 'control');
+const finalCapture = new FinalCapture(canControl && view !== 'control');
 const videoRecording = new VideoRecordingControls($('video-recording'), {
   send: message => link.send(message), canControl });
-const jumperPanel = new JumperPanels({ root: $('jumper-panel'), send: message => { if (canScout) link.send(message); },
-  controls: canScout, enabled: () => canScout && link.connected && fresh() && !latest?.cmd.estop });
+const scout = new ScoutLink({
+  drive: link,
+  state: () => ({ live: link.connected && fresh(), ageMs: age() * 1000, telemetry: latest }),
+  reset: () => jumperPanel.suspend(''), result: result => jumperPanel.onResult(result),
+  tunnelFor: ['localhost', '127.0.0.1'].includes(location.hostname) && params.get('scoutTunnelFor')
+});
+const jumperPanel = new JumperPanels({ root: $('jumper-panel'), controls: canScout,
+  send: message => scout.send(message), source: () => scout.source() });
 setupOperationDetails($('operation-panel'));
 drive.speedLimit = Number($('speed-limit').value) / 100;
 
@@ -312,18 +323,6 @@ function batteryText(b, level = 'ok') {
   const volts = Number.isFinite(b?.v) ? b.v.toFixed(2) : '--';
   const amps = Number.isFinite(b?.a) ? b.a.toFixed(2) : '--';
   return `BAT ${volts} V · ${amps} A` + (b && level !== 'ok' ? ' ' + level.toUpperCase() : '');
-}
-
-function captureBadge(data, live, telemetryAgeS) {
-  if (!live) return 'CAPTURE --';
-  if (data?.recording?.error || data?.recording?.close_error) return 'CAPTURE ERROR';
-  if (!data || data.connection_status === 'off') return 'CAPTURE OFF';
-  const dataAge = data.manager?.ages?.transport?.data_s;
-  const active = data.connection_status === 'ok' && data.manager?.connected === true
-    && data.stream?.receiving === true && !!data.recording?.prefix
-    && data.manager?.diagnostics?.raw_received_records > 0
-    && Number.isFinite(dataAge) && dataAge >= 0 && dataAge + telemetryAgeS < FRESH_S;
-  return active ? 'CAPTURE ON' : 'CAPTURE WAIT';
 }
 
 // Every plot the operator can switch on. `get` picks its numbers out of a
@@ -377,6 +376,7 @@ function showPlots() {
 
 // ── from the rover ───────────────────────────────────────────────────
 function onHello(hello) {
+  scout.open(hello);
   eventHistoryPending = true;
   const restarted = rover !== null && rover.boot !== hello.boot;
   const sourceChanged = rover !== null && displayMemory.address != null && displayMemory.address !== link.address;
@@ -471,6 +471,7 @@ function showDepth(on) {
 function onStatus(status) {
   updateCameraStreams(status);
   if (status !== 'connected') {
+    scout.close();
     latestAt = -Infinity; dirty = true;
     eventHistoryPending = true; drive.reset('connection_' + status);
     if (status === 'connecting') mapPanel.waitForLink();
@@ -674,13 +675,6 @@ function slowUpdate() {
   const t = latest, wanted = link.address !== null, live = fresh();
   if (!$('autonomy-row').hidden) mapPanel.refreshControls();
   if (t && !live) dirty = true;  // expired pose readback must not look current
-  for (const panel of jumperPanel.panels) {
-    const capture = captureBadge(panel.data, live, t ? age() : 0);
-    const badge = panel.node('capture-badge');
-    badge.textContent = capture;
-    badge.dataset.active = String(capture === 'CAPTURE ON');
-  }
-
   setText('clock', 'KST ' + new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul', hour12: false }));
   const runTime = $('run-time');
   if (t) {
@@ -700,8 +694,9 @@ function slowUpdate() {
   setText('battery', batteryText(b, level));
   batteryCell.className = 'mission-cell ' + (level === 'stop' || level === 'empty' ? 'bad' : !b ? 'muted' : level === 'low' ? 'warn' : '');
   batteryCell.title = b ? `Voltage and signed current from the Pico battery monitor${Number.isFinite(b.cell_v) ? ', ' + b.cell_v.toFixed(2) + ' V per cell' : ''}` : 'Battery reading unavailable';
-  const notice = live ? batteryNotice(protection, b, rover?.battery)
-    : { text: '', tone: 'warn' };
+  // Keep a critical last report visible when the computer loses power.
+  // The voltage and current meters above still require live telemetry.
+  const notice = batteryNotice(t?.battery_protection, t && battery(t), rover?.battery, live);
   const batteryAlert = $('battery-alert');
   batteryAlert.textContent = notice.text;
   batteryAlert.className = 'battery-alert ' + notice.tone;
@@ -790,20 +785,24 @@ function slowUpdate() {
   $('new-run').disabled = !canControl || !live;
   $('stop-log').disabled = !canControl || !recording.canStop;
   videoRecording.update(t?.video_recording, live);
+  sideTrial.update(link.address, live && link.connected);
+  finalCapture.update(link.address, live && link.connected, t?.video_recording);
   $('zero-battery').disabled = !canControl || !b;
   const inv = $('inverted');
   inv.disabled = !canControl || !live;
   const inverted = live && t.inverted === true;
-  inv.textContent = 'INVERTED: ' + (inverted ? 'ON' : 'OFF');
+  const correction = link.faceCorrection;
+  inv.textContent = 'INVERTED: ' + (inverted ? 'ON' : 'OFF')
+    + (correction ? ` — ${correction.state}${correction.state === 'PENDING' ? (correction.inverted ? ' ON' : ' OFF') : ''}` : '');
   inv.classList.toggle('engaged', inverted);
   inv.title = live && t.flip_source === 'estimation'
-    ? 'Flip state comes from the IMU estimate; manual setting is ignored'
-    : 'Manual flip mapping until the IMU estimate runs';
+    ? 'Correct the mapping using this click time; newer IMU evidence can replace it'
+    : 'Manual flip mapping; newest source evidence selects the face';
 
   const estop = $('estop');
   estop.disabled = !canControl || !live;
   const engaged = live && t.cmd.estop;
-  estop.textContent = engaged ? 'RELEASE' : 'E-STOP';
+  estop.textContent = engaged ? 'RELEASE E-STOP' : 'E-STOP';
   estop.classList.toggle('engaged', engaged);
   $('camera-estop').disabled = !canControl || !live;
   $('camera-estop').textContent = engaged ? 'RELEASE E-STOP' : 'E-STOP';
@@ -830,10 +829,15 @@ function updateVideoBanner(t, live, wanted, engaged) {
   }
   if (video.address === link.address && video.lastFrameAt > videoMemory.baseline) videoMemory.seen = true;
   const picture = videoMemory.seen;
+  // The initial hello can precede video_link startup. Use current telemetry
+  // and the timestamp of the frame actually drawn for this rover.
+  const recentFrame = picture && video.address === link.address &&
+    performance.now() - video.lastFrameAt < 2000;
   let message = '', alert = false;
   if (!video.supported) message = 'Use Chrome / Edge on localhost';
   else if (engaged || t?.cmd?.estop) { message = 'E-STOP'; alert = true; }
-  else if (live && rover && !rover.camera) message = 'The camera is off on the rover';
+  else if (live && !t?.camera && !recentFrame) message = 'The camera is off on the rover';
+  else if (wanted && picture && !recentFrame) message = 'Video stalled — showing last frame';
   else if (!picture && !wanted) message = 'Not connected to the rover';
   else if (!picture) message = wanted && !live ? 'No link to the rover' : 'Waiting for video...';
   const banner = $('video-banner');
@@ -887,6 +891,68 @@ function disconnect() {
   logEvent('disconnected');
 }
 
+// A service restart is local maintenance. Never send it on the drive link.
+const restartButton = $('restart-service');
+const restartDialog = $('restart-dialog');
+const restartConfirm = $('restart-confirm');
+const restartStatus = $('restart-status');
+const restartAllowed = () => canControl && link.connected && fresh() && latest?.cmd?.estop === true;
+let restartPending = false;
+let restartAddress = null;
+restartButton.hidden = !canControl || !['localhost', '127.0.0.1'].includes(location.hostname);
+const mapRestart = $('map-restart');
+mapRestart.hidden = restartButton.hidden;
+mapRestart.addEventListener('click', () => restartButton.click());
+restartButton.addEventListener('click', () => {
+  restartAddress = link.address;
+  restartStatus.textContent = restartAllowed()
+    ? restartAddress + ' · 지도와 HOME이 초기화됩니다. 평지에 주차하고 비상정지를 유지하세요. 모터 전원이 연결돼 있으면 네 바퀴 정지를 2초간 확인합니다.'
+    : '로버를 연결하고 미션을 정지한 뒤 E-STOP을 걸어 주세요.';
+  restartConfirm.hidden = !restartAllowed();
+  $('restart-close').textContent = restartConfirm.hidden ? '닫기' : '취소';
+  restartDialog.showModal();
+});
+$('restart-close').addEventListener('click', () => restartDialog.close());
+restartConfirm.addEventListener('click', async () => {
+  if (restartPending) return;
+  restartConfirm.hidden = true;
+  $('restart-close').textContent = '닫기';
+  if (!restartAllowed() || restartAddress !== link.address) {
+    restartStatus.textContent = '연결이나 정지 상태가 변경되어 취소했습니다.';
+    return;
+  }
+  restartPending = true;
+  mapRestart.disabled = restartButton.disabled = true;
+  restartButton.textContent = 'RESTARTING…';
+  restartStatus.textContent = '정지 상태를 확인한 뒤 서비스를 재시작합니다. 완료될 때까지 비상정지를 유지하세요.';
+  const messages = {
+    recording: '녹화 종료 후 다시 시도하세요.',
+    ok: '서비스 재시작 완료 · IDLE · E-STOP 유지 · Nav2 및 센서 준비됨',
+    busy: '이미 재시작 중입니다.',
+    park: '주차, 비상정지, 바퀴 정지, 녹화 종료 및 배터리 상태를 확인하세요.',
+    address: '스테이션 실행 시 --rover 주소와 연결 주소가 일치해야 합니다.',
+    verify: '서비스 또는 시작 설정을 검증하지 못해 실행하지 않았습니다.',
+    legacy: '기존 서버에서는 재시작할 수 없습니다. 이 PC의 새 스테이션 http://127.0.0.1:8766/ 을 사용하세요.',
+    forbidden: '이 PC의 로컬 스테이션에서만 실행할 수 있습니다.',
+    unconfirmed: '재시작 완료를 확인하지 못했습니다. 비상정지를 유지하고 연결과 서비스 상태를 확인하세요.',
+  };
+  let result;
+  try {
+    const local = ['192.168.0.200', '192.168.0.200:8000'].includes(restartAddress);
+    const url = local ? 'http://127.0.0.1:8768/api/final-capture' : '/api/service/restart';
+    const response = await fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(local ? {rover:'192.168.0.200',action:'restart',parked:true}
+                                 : {rover:restartAddress, parked:true}),
+    });
+    result = response.status === 404 ? 'legacy' : (await response.json()).result;
+  } catch { result = 'unconfirmed'; }
+  restartStatus.textContent = messages[result] || messages.unconfirmed;
+  logEvent(restartStatus.textContent, result !== 'ok');
+  restartButton.textContent = 'RESTART';
+  mapRestart.disabled = restartButton.disabled = restartPending = false;
+});
+
 $('connect').addEventListener('click', () => (link.address === null ? connect() : disconnect()));
 $('rover-address').addEventListener('keydown', e => { if (e.key === 'Enter') { e.target.blur(); connect(); } });
 
@@ -898,7 +964,7 @@ $('new-run').addEventListener('click', () => {
 $('stop-log').addEventListener('click', () => sendControl({ type: 'stop_log' }));
 $('zero-battery').addEventListener('click', () => sendControl({ type: 'zero_battery' }));
 $('reset-view').addEventListener('click', () => { resetView(); logEvent('view reset (plots, path, statistics)'); });
-$('inverted').addEventListener('click', () => sendControl({ type: 'flip', inverted: !(latest && latest.inverted) }));
+$('inverted').addEventListener('click', () => sendControl({ type: 'flip', inverted: !(link.faceCorrection?.state === 'PENDING' ? link.faceCorrection.inverted : latest && latest.inverted) }));
 $('estop').addEventListener('click', () => setEstop(!(latest && latest.cmd.estop)));
 $('camera-estop').addEventListener('click', () => setEstop(!(latest && latest.cmd.estop)));
 
@@ -1002,7 +1068,6 @@ $('theme').addEventListener('click', () => setTheme(document.documentElement.dat
 // Drive commands, 20 a second. The rover stops when they stop arriving
 // (teleop_timeout_s); releasing input sends zero, E-STOP always stops.
 setInterval(() => {
-  jumperPanel.tick(link.connected && fresh(), latest);
   if (!canDrive) return;
   if (!fresh() || latest?.cmd.estop) drive.reset(latest?.cmd.estop ? 'estop' : 'telemetry_stale');
   const command = drive.read();

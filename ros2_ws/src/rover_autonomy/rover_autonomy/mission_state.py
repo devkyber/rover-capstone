@@ -5,6 +5,8 @@ import math
 import time
 
 ACTIVE = ("GOTO", "PATROL", "EXPLORE", "RETURN")
+PRECISION_MISSIONS = ("GOTO", "RETURN")
+FINAL_VELOCITY_TOPIC = "cmd_vel/final_approach"
 
 
 def drive_deadline(data):

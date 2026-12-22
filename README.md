@@ -1,5 +1,21 @@
 # Rover Capstone
 
+## One hardware runtime source snapshot
+
+This branch archives the available One worktree at `c293a88`, including
+local edits to the hardware runtime and Station. The field long-run
+evaluation used the native drive, LiDAR and depth components from an
+installed One release. See the [field launcher](https://github.com/devkyber/rover-capstone/blob/codex/field-long-run/jetson/long_run_field.launch.py)
+and the [main handoff](https://github.com/devkyber/rover-capstone/blob/main/docs/11_handoff.md).
+The [operator notes](OPERATOR.md) describe this branch's original setup.
+The running release and exact binary hashes were not verified at closeout.
+
+**Rover One · HOLD · 14 December**. On `one/drive`, start with the
+[integration plan](ONE_PLAN.md), [field failure register](PAST_PROBLEMS.md)
+and [operator card](OPERATOR.md). The [decision log](docs/08_plan.md)
+identifies which parts of the original navigation stack remain active.
+The archived vehicle instructions below do not authorize deployment.
+
 Flip-tolerant, four-wheel independent-steering rover for the graduation
 capstone. The chassis is symmetric: it detects which face is down and
 drives normally either way up. ROS 2 Humble on a Jetson Orin Nano Super.
@@ -22,6 +38,7 @@ its origin noted.
 | `ros2_ws/src/rover_drive` | Layer 0: drive node for the 4 + 4 DYNAMIXEL servos (or the simulated bus), `station_link` (old Station protocol), recorder, video, launch file, `dxl_check` tool |
 | `ros2_ws/src/rover_lidar` | LDROBOT D800 driver (`/scan`) |
 | `ros2_ws/src/rover_autonomy` | slam_toolbox and Nav2 settings for the swerve drive, frontier exploration, mission manager |
+| `ros2_ws/src/rover_depth_layer` | Nav2 costmap plugin for D455 object and drop-edge occupancy |
 | `ros2_ws/src/rover_sim` | Software-in-the-loop world: chassis, IMU, LiDAR, battery, people; scored scenarios |
 | `sim/` | Docker image and scripts to run the simulation on a laptop |
 | `station/` | Operator Station page, reworked from the Rover contest Station; served from the laptop |
@@ -44,9 +61,11 @@ sim/start_sim.sh lab
 ```
 
 Then start the Station (below) with `--rover localhost` and press EXPLORE
-on the MAP · AUTONOMY panel. On the vehicle the runtime starts autonomy too
-(`use_autonomy` defaults to true since 2026-12-09); it moves only on a mission
-command, and `use_autonomy:=false` leaves it out.
+on the MAP · AUTONOMY panel. The same launch starts autonomy on the vehicle
+and in simulation. Select `profile:=vehicle` or `profile:=sim` on
+`ros2 launch rover_drive drive.launch.py`. Autonomy moves on a mission
+command. The independent drive and Station entry point is
+`ros2 launch rover_drive layer0.launch.py`.
 
 ## Drive the rover
 
@@ -83,12 +102,12 @@ cd ros2_ws/src/rover_imu && PYTHONPATH=. python3 -m unittest discover -s test -p
 ```
 
 ```bash
-cd ros2_ws/src/rover_estimation && PYTHONPATH=.:../rover_core python3 -m unittest discover -s test -p 'test_*.py'
+cd ros2_ws/src/rover_estimation && PYTHONPATH=.:../rover_core python3 -m pytest test
 ```
 
 ```bash
 python3 tools/check_docs.py
 ```
 
-The ESKF test needs NumPy. Building the workspace on the Jetson is in
+The estimation tests need NumPy and pytest. Building the workspace on the Jetson is in
 [docs/03_setup.md](docs/03_setup.md).

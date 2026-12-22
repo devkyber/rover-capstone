@@ -27,6 +27,7 @@ zero; E-STOP always stops.
 """
 import signal
 import collections
+import itertools
 import json
 import math
 import os
@@ -39,13 +40,16 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, Empty, String
 
-from rover_interfaces.msg import WheelStates
+from rover_interfaces.msg import FaceCorrection, WheelStates
+from rover_core.face_clock import clock_epoch
 
 from . import websocket
+from .recording_topics import STATION_LINK_TOPIC
 from .station_autonomy import AutonomyRelay
+from .sensor_qos import sensor_input_qos
 
 # Measurement size of each ESKF update: the expected mean NIS (chi-square dof).
 NIS_DOF = {"wheel": 3, "zupt": 3, "zaru": 3, "gravity": 3, "mag": 1}
@@ -65,7 +69,7 @@ def _cpu_temp():
 
 
 class StationLink(Node):
-    def __init__(self):
+    def __init__(self, shared_tf=None):
         super().__init__("station_link")
         p = self.declare_parameter
         self.port = p("port", 8000).value
@@ -81,13 +85,20 @@ class StationLink(Node):
 
         self._lock = threading.Lock()
         self._stations = set()            # not _clients: rclpy.Node uses that name
+        self._depth_clients = 0
+        self._depth_subscription = None
         self._events = collections.deque(maxlen=20)
+        self._link_samples = collections.deque(maxlen=32)
+        self._connection_ids = itertools.count(1)
         self._event_id = 0
         self._cmd = dict(forward=0.0, turn=0.0, side=0.0, lift=0.0, pan=0.0, stale=False, estop=False)
         self._inverted = False
         self._status = {}
         self._depth_preview = None
+        self._temp_c = None
+        self._temp_at = -math.inf
         self._wheels = None
+        self._wheel_subscription = None
         self._wheel_count = 0
         self._wheel_hz = 0.0
         self._wheel_hz_at = time.monotonic()
@@ -95,12 +106,10 @@ class StationLink(Node):
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.pub_cmd = self.create_publisher(Twist, "/cmd_vel/teleop", 10)
         self.pub_estop = self.create_publisher(Bool, "/rover/estop", latched)
-        self.pub_inv = self.create_publisher(Bool, "/rover/manual_inverted", latched)
-        # The running drive owns its latch. Only an explicit operator command releases it.
-        self.pub_inv.publish(Bool(data=False))
+        self.pub_inv = self.create_publisher(FaceCorrection, "/rover/manual_inverted", latched)
+        # The running drive also owns the manual flip fallback across link restarts.
         self.create_subscription(String, "/rover/drive_status", self._on_status, 10)
-        self.create_subscription(String, "/rover/depth_view", self._on_depth_preview, qos_profile_sensor_data)
-        self.create_subscription(WheelStates, "/rover/wheel_states", self._on_wheels, 10)
+        self._depth_clients_changed = self.create_guard_condition(self._sync_depth_subscription)
         self.create_subscription(String, "/rover/estimation_status", self._on_estimation, 10)
         self.pub_reset = self.create_publisher(Empty, "/rover/estimation/reset", 10)
         self.create_subscription(String, "/rover/battery", self._on_battery, 10)
@@ -108,15 +117,20 @@ class StationLink(Node):
         self._est = None
         self._nis_hist = {}
         self._est_stamp = None
-        self.create_timer(1.0 / self.telemetry_hz, self._publish_telemetry)
+        self._telemetry_timer = self.create_timer(1.0 / self.telemetry_hz, self._publish_telemetry)
+        self._telemetry_timer.cancel()
+        self._telemetry_clients_changed = self.create_guard_condition(self._sync_telemetry_timer)
         self.create_subscription(String, "/rover/video_status", self._on_video, 10)
         self.create_subscription(String, "/rover/recorder/status", self._on_recorder, 10)
         self.pub_recorder = self.create_publisher(String, "/rover/recorder/command", 10)
+        self.pub_link_status = self.create_publisher(
+            String, STATION_LINK_TOPIC, QoSProfile(depth=32, reliability=ReliabilityPolicy.BEST_EFFORT))
+        self.create_timer(1.0, self._publish_link_status)
         self.pub_video_cmd = self.create_publisher(String, "/rover/video/command", 10)
         self._recorder = None
         self._recorder_at = -1e9
         self._drive_zero_sent = False
-        self.autonomy = AutonomyRelay(self, self._broadcast)
+        self.autonomy = AutonomyRelay(self, self._broadcast, shared_tf=shared_tf)
 
         link = self
 
@@ -137,9 +151,21 @@ class StationLink(Node):
         if len(msg.data) <= 48000:
             self._depth_preview = (time.monotonic(), msg.data)
 
+    def _sync_depth_subscription(self):
+        # The producer only serializes a preview while it has a subscriber.
+        with self._lock:
+            if self._depth_clients and self._depth_subscription is None:
+                self._depth_subscription = self.create_subscription(
+                    String, "/rover/depth_view", self._on_depth_preview, sensor_input_qos)
+            elif not self._depth_clients and self._depth_subscription is not None:
+                self.destroy_subscription(self._depth_subscription)
+                self._depth_subscription = None
+                self._depth_preview = None
+
     def _on_status(self, msg):
         try:
             self._status = json.loads(msg.data)
+            self._status_at = time.monotonic()
             if "estop" in self._status:
                 with self._lock:
                     self._cmd["estop"] = self._status["estop"]
@@ -275,6 +301,10 @@ class StationLink(Node):
                 "alignment_s": 1.0, "battery": {"low_v": self.battery_low_v}}
 
     def _telemetry(self):
+        now = time.monotonic()
+        if now - self._temp_at >= 1.0:
+            self._temp_c = _cpu_temp()
+            self._temp_at = now
         st = self._status
         radius = st.get("wheel_radius") or 0.0
         speeds, currents, steer = [0.0] * 4, [0.0] * 4, [0.0] * 4
@@ -316,25 +346,51 @@ class StationLink(Node):
             "inverted": bool(st.get("inverted", self._inverted)),
             "flip_state": st.get("flip_state", "UPRIGHT"),
             "flip_source": st.get("flip_source", "manual"),
+            "manual_face_ack": st.get("manual_face_ack"),
             "events": events, "stations": stations,
             "loop": {"hz": self._wheel_hz, "dropped": 0}, "imu_stale": 0,
             "camera": self._camera_fields(), "pico": self._pico_fields(),
-            "temp_c": _cpu_temp(), "wifi_dbm": None, "recording": self._recording_fields(),
-            "battery_protection": None, "video_recording": self._video_recording_fields(),
+            "temp_c": self._temp_c, "wifi_dbm": None, "recording": self._recording_fields(),
+            # Layer 0 cut-off latch (battery_guard): shown even if the voltage
+            # rebounds or the battery report drops out while it holds.
+            "battery_protection": ({"level": "stop", "voltage_v": None,
+                                    "stale": time.monotonic() - getattr(self, "_status_at", 0.0) > 2.0}
+                                   if st.get("battery_critical") is True else None),
+            "video_recording": self._video_recording_fields(),
         }
         out.update(est)
         out["nav"] = self.autonomy.telemetry_fields()
         return out
 
     def _publish_telemetry(self):
-        text = json.dumps(self._telemetry(), separators=(",", ":"))
         with self._lock:
             clients = list(self._stations)
+        if not clients:
+            return
+        text = json.dumps(self._telemetry(), separators=(",", ":"))
         for ws in clients:
             try:
                 ws.send(text)
             except OSError:
                 ws.close()
+
+    def _sync_telemetry_timer(self):
+        # Socket threads wake the executor, which owns the timer. Read the
+        # current set so coalesced connect/disconnect notifications are safe.
+        with self._lock:
+            if not self._stations:
+                self._telemetry_timer.cancel()
+                if self._wheel_subscription is not None:
+                    self.destroy_subscription(self._wheel_subscription)
+                    self._wheel_subscription = self._wheels = None
+            else:
+                if self._wheel_subscription is None:
+                    self._wheel_count, self._wheel_hz = 0, 0.0
+                    self._wheel_hz_at = time.monotonic()
+                    self._wheel_subscription = self.create_subscription(
+                        WheelStates, "/rover/wheel_states", self._on_wheels, 10)
+                if self._telemetry_timer.is_canceled():
+                    self._telemetry_timer.reset()
 
     # ── commands ──────────────────────────────────────────────────────
     def _broadcast(self, text):
@@ -358,10 +414,29 @@ class StationLink(Node):
         msg.angular.z = -turn * self.max_yaw_rate   # page: turn + = right; ROS: z + = left
         self.pub_cmd.publish(msg)
 
-    def _on_message(self, ws, msg):
+    def _queue_link_sample(self, kind, connection, **fields):
+        self._link_samples.append({"kind": kind, "connection": connection, "stamp_ns": time.time_ns(), **fields})
+
+    def _publish_link_status(self):
+        # Socket threads only append to this bounded queue. They never wait for a
+        # bag subscriber or perform diagnostic I/O when handling a control message.
+        for _ in range(len(self._link_samples)):
+            self.pub_link_status.publish(String(data=json.dumps(self._link_samples.popleft())))
+
+    def _on_message(self, ws, msg, connection=None):
         kind = msg.get("type")
         if kind == "ping":
-            ws.send(json.dumps({"type": "pong", "id": msg.get("id")}))
+            ws.send(json.dumps({"type": "pong", "id": msg.get("id"),
+                                "face_stamp_ns": str(time.monotonic_ns()),
+                                "face_clock_epoch": clock_epoch()}))
+            if connection and msg.get("reconnected") is True:
+                self._queue_link_sample("reconnected", connection)
+            rtt = msg.get("rtt_ms")
+            if connection and type(rtt) in (int, float) and 0 <= rtt <= 10_000:
+                now = time.monotonic()
+                if now - getattr(ws, "_last_rtt_sample", -math.inf) >= 0.9:
+                    ws._last_rtt_sample = now
+                    self._queue_link_sample("rtt", connection, rtt_ms=round(rtt, 2))
         elif kind == "drive":
             vals = [float(msg.get(k, 0.0)) for k in ("forward", "turn", "side")]
             if not all(math.isfinite(v) for v in vals):
@@ -386,8 +461,23 @@ class StationLink(Node):
             if changed:
                 self.event("E-STOP ON -- drive commands ignored" if on else "E-STOP released")
         elif kind == "flip":
+            # The page stamps the click in the synchronized rover steady clock.
+            # Missing/old-epoch packets must never become fresh at receipt.
+            try:
+                stamp = int(msg["face_stamp_ns"])
+            except (KeyError, ValueError, TypeError):
+                return
+            if (msg.get("face_clock_epoch") != clock_epoch() or stamp < 0
+                    or stamp > time.monotonic_ns() + 100_000_000):
+                return
             self._inverted = bool(msg.get("inverted", False))
-            self.pub_inv.publish(Bool(data=self._inverted))
+            correction = FaceCorrection()
+            correction.header.stamp = self.get_clock().now().to_msg()
+            correction.face_confirmed = True
+            correction.face_stamp_ns = stamp
+            correction.face_clock_epoch = msg["face_clock_epoch"]
+            correction.inverted = self._inverted
+            self.pub_inv.publish(correction)
             self.event("Inverted mapping " + ("ON" if self._inverted else "OFF") + " (manual)")
         elif kind == "new_run":
             name = str(msg.get("tag") or msg.get("name") or "run")[:40]
@@ -432,6 +522,19 @@ class StationLink(Node):
             ws.close()
 
     def _serve_depth(self, ws):
+        with self._lock:
+            self._depth_clients += 1
+            if self._depth_clients_changed is not None:
+                self._depth_clients_changed.trigger()
+        try:
+            self._stream_depth(ws)
+        finally:
+            with self._lock:
+                self._depth_clients -= 1
+                if self._depth_clients_changed is not None:
+                    self._depth_clients_changed.trigger()
+
+    def _stream_depth(self, ws):
         last_stamp = 0.0
         while True:
             text = ws.recv()
@@ -447,26 +550,36 @@ class StationLink(Node):
                 ws.send(payload)
 
     def _serve_control(self, ws):
+        connection = f"{self.boot}/{next(self._connection_ids)}"
+        self._queue_link_sample("connected", connection)
         self.event("Station control connected")
-        ws.send(json.dumps(self._hello()))
-        self.autonomy.on_connect(ws.send)
-        with self._lock:
-            self._stations.add(ws)
         try:
+            ws.send(json.dumps(self._hello()))
+            self.autonomy.on_connect(ws.send)
+            with self._lock:
+                self._stations.add(ws)
+                if self._telemetry_clients_changed is not None:
+                    self._telemetry_clients_changed.trigger()
             while True:
                 text = ws.recv()
                 if text is None:
                     return
                 msg = json.loads(text)
                 if isinstance(msg, dict):
-                    self._on_message(ws, msg)
+                    self._on_message(ws, msg, connection)
         finally:
             with self._lock:
                 self._stations.discard(ws)
+                if self._telemetry_clients_changed is not None:
+                    self._telemetry_clients_changed.trigger()
+            self._queue_link_sample("disconnected", connection)
             self.event("Station control disconnected")
 
     def destroy_node(self):
         self._server.shutdown()
+        with self._lock:
+            self._telemetry_clients_changed = None
+            self._depth_clients_changed = None
         super().destroy_node()
 
 

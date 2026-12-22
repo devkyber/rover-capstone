@@ -1,0 +1,14 @@
+# Up, across and down in a narrow hall. A raised strip on the landing
+# passes under the left tyres and one low sill spans the approach.
+name: rough_ramp
+size: [8.0, 2.8]
+start: [0.85, 1.40, 0]
+walls:
+  - [0, 0, 8, 0, 8, 2.8, 0, 2.8, 0, 0]
+ramps:
+  - [2.125, 1.40, 1.25, 2.80, 0, 0.0, 0.175]
+  - [3.400, 1.40, 1.30, 2.80, 0, 0.175, 0.0]
+  - [4.675, 1.40, 1.25, 2.80, 0, 0.175, -0.175]
+low:
+  - [1.30, 1.40, 0.12, 2.80, 0, 0.010]
+  - [3.40, 1.77, 0.42, 0.72, 0, 0.191]

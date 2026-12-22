@@ -1,4 +1,4 @@
-"""2-D world for the simulator: static walls/boxes/posts, moving people, ray casts.
+"""World geometry for the simulator: walls, people, terrain heights and ray casts.
 
 Pure numpy, no ROS, so it is unit-tested on its own.
 
@@ -8,11 +8,15 @@ World file (worlds/*.yaml)
   walls:  [[x1, y1, x2, y2, ...]]  polylines (closed when first == last point)
   boxes:  [[cx, cy, w, h, yaw_deg]]
   posts:  [[cx, cy, r]]            round obstacles (pillars, bins)
-  people: [{radius, speed, path: [[x, y], ...]}]   walk the path back and forth
+  people: [{radius, speed, path: [[x, y], ...]}]   walk the path back and forth.
+          Optional leg_spacing and leg_radius model the two lower limbs.
   low:    [[cx, cy, w, h, yaw_deg, height]]  boxes lower than the LiDAR plane
-          (cable trays, kerbs, toppled bins): only the depth camera sees them
+          (cable trays, kerbs, toppled bins), with top height in world z
   drops:  [[cx, cy, w, h, yaw_deg, depth]]  floor openings (stairwell, loading
           dock edge): nothing to hit at scan height, the floor just ends
+  ramps:  [[cx, cy, length, width, yaw_deg, base_z, rise]]  planar surfaces,
+          base_z at the local -x end (rise can be negative), including
+          raised flats when rise is zero. Join patches edge to edge.
 
 Everything static becomes line segments; people are circles moved by
 `step(dt, rover)`. A person waits while their next step would bring them
@@ -25,6 +29,28 @@ camera rays against the floor, drops, low boxes, walls and people.
 import math
 
 import numpy as np
+
+
+class TerrainPatch:
+    """A bounded plane in a heightfield, with its local axes cached."""
+
+    def __init__(self, x, y, length, width, yaw, base, rise=0.0):
+        self.x, self.y = x, y
+        self.hx, self.hy = length / 2, width / 2
+        self.c, self.s = math.cos(yaw), math.sin(yaw)
+        self.grade = rise / length
+        self.mid_z = base + rise / 2
+        self.gx, self.gy = self.grade * self.c, self.grade * self.s
+
+    def local(self, x, y):
+        dx, dy = x - self.x, y - self.y
+        return self.c * dx + self.s * dy, -self.s * dx + self.c * dy
+
+    def height(self, x, y):
+        along, across = self.local(x, y)
+        if abs(along) <= self.hx + 1e-9 and abs(across) <= self.hy + 1e-9:
+            return self.mid_z + self.grade * along
+        return None
 
 
 def _polygon(points, closed):
@@ -43,10 +69,12 @@ def box_corners(cx, cy, w, h, yaw):
 
 
 class Person:
-    def __init__(self, path, radius=0.22, speed=0.4):
+    def __init__(self, path, radius=0.22, speed=0.4, leg_spacing=0.0, leg_radius=0.045):
         self.path = [tuple(map(float, p)) for p in path]
         self.radius = float(radius)
         self.speed = float(speed)
+        self.leg_spacing = float(leg_spacing)
+        self.leg_radius = float(leg_radius)
         self.pos = np.array(self.path[0])
         self._i = 1
         self._dir = 1
@@ -112,21 +140,63 @@ class World:
                     for b in spec.get("low", [])]
         self.drops = [(float(b[0]), float(b[1]), float(b[2]), float(b[3]), math.radians(b[4]), float(b[5]))
                       for b in spec.get("drops", [])]
-        low_segs, low_h = [], []
+        self.ramps = [(float(b[0]), float(b[1]), float(b[2]), float(b[3]), math.radians(b[4]),
+                       float(b[5]), float(b[6])) for b in spec.get("ramps", [])]
+        self.ramp_patches = [TerrainPatch(*p) for p in self.ramps]
+        self.step_patches = [TerrainPatch(*p) for p in self.low]
+        self.raised_patches = self.ramp_patches + self.step_patches
+        self.drop_patches = [TerrainPatch(cx, cy, w, h, yaw, -depth)
+                             for cx, cy, w, h, yaw, depth in self.drops]
+        self.has_terrain = bool(self.raised_patches or self.drop_patches)
+        low_segs = []
+        self.low_parts = []
         for cx, cy, w, h, yaw, height in self.low:
             sg = _polygon(box_corners(cx, cy, w, h, yaw), closed=True)
             low_segs += sg
-            low_h += [height] * len(sg)
+            self.low_parts.append((np.asarray(sg), cx, cy, w, h, yaw, height))
         self.low_segments = np.array(low_segs, dtype=float).reshape(-1, 4)
-        self.low_heights = np.array(low_h, dtype=float)
         drop_segs = []
         for cx, cy, w, h, yaw, _ in self.drops:
-            drop_segs += _polygon(box_corners(cx, cy, w, h, yaw), closed=True)
+            sg = _polygon(box_corners(cx, cy, w, h, yaw), closed=True)
+            drop_segs += sg
         # Everything the rover must keep out of, for clearance and the coverage reference.
         self.keepout_segments = np.concatenate(
             [self.segments, self.low_segments, np.array(drop_segs, dtype=float).reshape(-1, 4)])
-        self.people = [Person(p["path"], p.get("radius", 0.22), p.get("speed", 0.4))
+        self.people = [Person(p["path"], p.get("radius", 0.22), p.get("speed", 0.4),
+                              p.get("leg_spacing", 0.0), p.get("leg_radius", 0.045))
                        for p in spec.get("people", [])]
+
+    def depth_truth(self, footprint_half):
+        """Surveyed XY geometry in the same start frame as simulator odometry."""
+        sx, sy, yaw = self.start
+        c, s = math.cos(yaw), math.sin(yaw)
+        rotation = np.array([[c, -s], [s, c]])
+
+        def start_xy(points):
+            return (np.asarray(points).reshape(-1, 2) - (sx, sy)) @ rotation
+
+        # A low object's top supports an XY mark anywhere in its plan view.
+        # For a hole only the physical lip is an observable hazard location.
+        holes = self.keepout_segments[len(self.segments)+len(self.low_segments):]
+        tops = []
+        for x, y, w, h, angle, _ in self.low:
+            centre = start_xy([(x, y)])[0]
+            tops.append([*centre.tolist(), w, h, angle-yaw])
+        # _ray_people models vertical cylinders, or a pair of separate legs.
+        # Store offsets relative to the time-varying centres in /sim/status.
+        people = []
+        for p in self.people:
+            if p.leg_spacing > 0:
+                people.append([[s*d, c*d, p.leg_radius] for d in (-p.leg_spacing/2, p.leg_spacing/2)])
+            else:
+                people.append([[0., 0., p.radius]])
+        return {
+            "name": self.name,
+            "segments": start_xy(self.segments).reshape(-1, 4).round(3).tolist(),
+            "depth_truth": {"frame": "sim_start", "low_tops": tops, "people": people,
+                            "drop_edges": start_xy(holes).reshape(-1, 4).tolist(),
+                            "footprint_half": list(footprint_half)},
+        }
 
     # ── motion of people ──────────────────────────────────────────────
     def step(self, dt, rover=None, yield_gap=0.25):
@@ -157,15 +227,13 @@ class World:
     def _ray_people(self, ox, oy, dx, dy):
         """Horizontal distance to the nearest person along unit 2-D directions."""
         best = np.full(np.shape(dx), np.inf)
-        for p in self.people:                                        # ray-circle
-            cx, cy = p.pos[0] - ox, p.pos[1] - oy
-            b = dx * cx + dy * cy
-            c = cx * cx + cy * cy - p.radius ** 2
-            disc = b * b - c
-            with np.errstate(invalid="ignore"):
-                t = b - np.sqrt(disc)
-            t = np.where((disc >= 0) & (t > 1e-6), t, np.inf)
-            best = np.minimum(best, t)
+        for p in self.people:
+            if p.leg_spacing > 0:
+                for side in (-0.5, 0.5):
+                    best = np.minimum(best, _ray_circle(dx, dy, p.pos[0] - ox,
+                                      p.pos[1] + side * p.leg_spacing - oy, p.leg_radius))
+            else:
+                best = np.minimum(best, _ray_circle(dx, dy, p.pos[0] - ox, p.pos[1] - oy, p.radius))
         return best
 
     def cast3d(self, origin, dirs, max_range, person_height=1.7):
@@ -175,46 +243,85 @@ class World:
         ox, oy, oz = origin
         d = np.asarray(dirs, float)
         hxy = np.hypot(d[:, 0], d[:, 1])
-        with np.errstate(divide="ignore", invalid="ignore"):
-            ux, uy = d[:, 0] / hxy, d[:, 1] / hxy
-            slope = d[:, 2] / hxy                                     # dz per metre horizontal
-        ux, uy = np.nan_to_num(ux), np.nan_to_num(uy)
+        # Vertical rays have no horizontal intersections; their floor/bottom
+        # ranges are still evaluated below.
+        safe_hxy = np.where(hxy > 1e-9, hxy, np.inf)
+        ux, uy = d[:, 0]/safe_hxy, d[:, 1]/safe_hxy
+        slope = d[:, 2]/safe_hxy
         best = np.full(len(d), np.inf)
-        # Floor (or the bottom of a drop) when the ray goes down.
+        # Floors, bounded ramp surfaces, and the inside of a drop. A ray can hit
+        # the lower floor only while it is still within the opening.
         down = d[:, 2] < -1e-6
         with np.errstate(divide="ignore", invalid="ignore"):
-            t_floor = np.where(down, -oz / d[:, 2], np.inf)
-        px, py = ox + d[:, 0] * t_floor, oy + d[:, 1] * t_floor
-        for cx, cy, w, h, yaw, depth in self.drops:
+            t_floor = np.where(down & (oz >= 0), -oz / d[:, 2], np.inf)
+        with np.errstate(invalid="ignore"):
+            px, py = ox + d[:, 0] * t_floor, oy + d[:, 1] * t_floor
+        for (cx, cy, w, h, yaw, depth), patch in zip(self.drops, self.drop_patches):
+            if -depth <= oz < 0 and patch.height(ox, oy) is not None:
+                # A landed rover can see the bottom and the inside of the pit.
+                ax, ay = patch.local(ox, oy)
+                dx, dy, dz = d.T
+                along, across = patch.c*dx + patch.s*dy, -patch.s*dx + patch.c*dy
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    tx = np.where(along != 0, (np.copysign(patch.hx, along) - ax) / along, np.inf)
+                    ty = np.where(across != 0, (np.copysign(patch.hy, across) - ay) / across, np.inf)
+                    bottom = np.where(down, (-depth - oz) / dz, np.inf)
+                side = np.minimum(tx, ty)
+                with np.errstate(invalid="ignore"):
+                    side = np.where((side > 0) & (oz + side * dz <= 0), side, np.inf)
+                best = np.minimum(best, np.minimum(side, bottom))
+                continue
             inside = down & _in_box(px, py, cx, cy, w, h, yaw)
-            t_floor = np.where(inside, (-depth - oz) / d[:, 2], t_floor)
+            if not np.any(inside):
+                continue
+            # After crossing the opening the first surface is either its
+            # bottom or an inner side wall. A shallow ray frequently hits
+            # the far wall before the bottom.
+            c, s = math.cos(yaw), math.sin(yaw)
+            ex, ey = px[inside] - cx, py[inside] - cy
+            dx, dy, dz = d[inside].T
+            extra = depth / -dz
+            for entry, direction, half in ((c*ex + s*ey, c*dx + s*dy, w/2),
+                                           (-s*ex + c*ey, -s*dx + c*dy, h/2)):
+                distance = np.full(len(extra), np.inf)
+                np.divide(np.copysign(half, direction) - entry, direction,
+                          out=distance, where=np.abs(direction) > 1e-9)
+                extra = np.minimum(extra, distance)
+            t_floor[inside] += np.maximum(0, extra)
+        for (cx, cy, length, width, yaw, _, _), patch in zip(self.ramps, self.ramp_patches):
+            start_h = patch.mid_z + patch.gx * (ox - cx) + patch.gy * (oy - cy)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t = (start_h - oz) / (d[:, 2] - patch.gx*d[:, 0] - patch.gy*d[:, 1])
+            q = np.where(np.isfinite(t) & (t > 0), t, 0)
+            surface = (q > 0) & _in_box(ox + d[:, 0]*q, oy + d[:, 1]*q, cx, cy, length, width, yaw)
+            best = np.minimum(best, np.where(surface, t, np.inf))
+            t_floor[_in_box(px, py, cx, cy, length, width, yaw) & down] = np.inf
         best = np.minimum(best, t_floor)
         # Tall walls: the horizontal hit, valid while the ray is above the floor.
         th, _ = _ray_segments(ox, oy, ux, uy, self.segments)
         tp = self._ray_people(ox, oy, ux, uy)
         for t_h, top in ((th, np.inf), (tp, person_height)):
-            z = oz + slope * t_h
+            z = oz + slope * np.where(np.isfinite(t_h), t_h, 0)
             ok = np.isfinite(t_h) & (z >= -1e-3) & (z <= top) & (hxy > 1e-6)
             best = np.where(ok, np.minimum(best, t_h / np.where(hxy > 0, hxy, 1)), best)
         # Low boxes: side faces, then the top face for rays coming down onto it.
-        if len(self.low_segments):
-            tl, idx = _ray_segments(ox, oy, ux, uy, self.low_segments)
-            hl = np.where(np.isfinite(tl), self.low_heights[np.minimum(idx, len(self.low_heights) - 1)], 0.0)
-            z = oz + slope * tl
-            ok = np.isfinite(tl) & (z >= -1e-3) & (z <= hl) & (hxy > 1e-6)
+        for segments, cx, cy, w, h, yaw, height in self.low_parts:
+            tl, _ = _ray_segments(ox, oy, ux, uy, segments)
+            z = oz + slope * np.where(np.isfinite(tl), tl, 0)
+            ok = np.isfinite(tl) & (z >= -1e-3) & (z <= height) & (hxy > 1e-6)
             best = np.where(ok, np.minimum(best, tl / np.where(hxy > 0, hxy, 1)), best)
-            for cx, cy, w, h, yaw, height in self.low:
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    t_top = np.where(down & (oz > height), (height - oz) / d[:, 2], np.inf)
-                    qx, qy = ox + d[:, 0] * t_top, oy + d[:, 1] * t_top
-                best = np.where(_in_box(qx, qy, cx, cy, w, h, yaw), np.minimum(best, t_top), best)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t_top = np.where(down & (oz > height), (height - oz) / d[:, 2], np.inf)
+            q = np.where(np.isfinite(t_top), t_top, 0)
+            top = (q > 0) & _in_box(ox + d[:, 0]*q, oy + d[:, 1]*q, cx, cy, w, h, yaw)
+            best = np.minimum(best, np.where(top, t_top, np.inf))
         best[best > max_range] = np.inf
         return best
 
     # ── contact ───────────────────────────────────────────────────────
-    def footprint_hits(self, pose, half_length, half_width):
-        """'static' or 'person' if the rectangle footprint at pose (x, y, yaw) touches
-        something, else None."""
+    def footprint_hits(self, pose, half_length, half_width, minimum_height=0.0, check_drops=True,
+                       check_low=True):
+        """Return the type of obstacle touched by the rectangle footprint, or None."""
         x, y, yaw = pose
         c, s = math.cos(yaw), math.sin(yaw)
         if len(self.segments):
@@ -226,28 +333,53 @@ class World:
             b = np.stack([bx[1::2], by[1::2]], 1)
             if _segments_hit_box(a, b, half_length, half_width).any():
                 return "static"
-        if len(self.low_segments):
-            pts = self.low_segments.reshape(-1, 2) - (x, y)
+        for segments, _, _, _, _, _, height in (self.low_parts if check_low else ()):
+            if height < minimum_height:
+                continue
+            pts = segments.reshape(-1, 2) - (x, y)
             bx = c * pts[:, 0] + s * pts[:, 1]
             by = -s * pts[:, 0] + c * pts[:, 1]
             a = np.stack([bx[0::2], by[0::2]], 1)
             b = np.stack([bx[1::2], by[1::2]], 1)
             if _segments_hit_box(a, b, half_length, half_width).any():
                 return "low"
-        for cx, cy, w, h, yaw, _ in self.drops:      # a wheel over the edge is a fall
+        for cx, cy, w, h, yaw, _ in (self.drops if check_drops else ()):
             for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
                 wx = x + c * sx * half_length - s * sy * half_width
                 wy = y + s * sx * half_length + c * sy * half_width
                 if _in_box(np.array([wx]), np.array([wy]), cx, cy, w, h, yaw)[0]:
                     return "drop"
+        return "person" if self._person_clearance(x, y, c, s, half_length, half_width) < 0.0 else None
+
+    def _person_clearance(self, x, y, c, s, half_length, half_width):
+        best = math.inf
         for p in self.people:
             px, py = p.pos[0] - x, p.pos[1] - y
             bx, by = c * px + s * py, -s * px + c * py
             qx = max(-half_length, min(half_length, bx))
             qy = max(-half_width, min(half_width, by))
-            if math.hypot(bx - qx, by - qy) < p.radius:
-                return "person"
-        return None
+            best = min(best, math.hypot(bx - qx, by - qy) - p.radius)
+        return best
+
+    def person_clearance(self, pose, half_length, half_width):
+        """Closest gap from the footprint rectangle to a person's circle."""
+        x, y, yaw = pose
+        return self._person_clearance(x, y, math.cos(yaw), math.sin(yaw), half_length, half_width)
+
+    def surface_at(self, x, y):
+        """Return height and its patch at one XY point. The level floor has no patch."""
+        height, patch = None, None
+        for candidate in self.raised_patches:
+            z = candidate.height(x, y)
+            if z is not None and (height is None or z > height):
+                height, patch = z, candidate
+        if patch is not None:
+            return height, patch
+        for candidate in self.drop_patches:
+            z = candidate.height(x, y)
+            if z is not None:
+                return z, candidate
+        return 0.0, None
 
     def clearance(self, pose):
         """Distance from the rover centre to the nearest static or moving obstacle
@@ -300,12 +432,24 @@ class World:
         return free
 
 
+def _ray_circle(dx, dy, cx, cy, radius):
+    along = dx * cx + dy * cy
+    discriminant = along**2 - (cx**2 + cy**2 - radius**2)
+    with np.errstate(invalid="ignore"):
+        t = along - np.sqrt(discriminant)
+    return np.where((discriminant >= 0) & (t > 1e-6), t, np.inf)
+
+
 def _ray_segments(ox, oy, dx, dy, segments):
     """First hit distance and segment index along unit 2-D rays; inf when none."""
     best = np.full(np.shape(dx), np.inf)
     idx = np.zeros(np.shape(dx), int)
     if not len(segments):
         return best, idx
+    if dx.size > 4096:
+        # A depth frame has thousands of rays. Reuse contiguous vectors instead
+        # of materializing several ray-by-segment matrices per exposure.
+        return _ray_segments_depth(ox, oy, dx, dy, segments, best, idx)
     x1, y1, x2, y2 = segments.T                                  # (N,)
     ex, ey = x2 - x1, y2 - y1
     fx, fy = x1 - ox, y1 - oy
@@ -319,11 +463,26 @@ def _ray_segments(ox, oy, dx, dy, segments):
     return t[np.arange(len(t)), idx], idx
 
 
+def _ray_segments_depth(ox, oy, dx, dy, segments, best, indices):
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for i, (x1, y1, x2, y2) in enumerate(segments):
+            ex, ey = x2 - x1, y2 - y1
+            fx, fy = x1 - ox, y1 - oy
+            denominator = dx * ey - dy * ex
+            along = (fx * ey - fy * ex) / denominator
+            across = (fx * dy - fy * dx) / denominator
+            closer = ((np.abs(denominator) > 1e-12) & (along > 1e-6) & (along < best)
+                      & (across >= 0.) & (across <= 1.))
+            np.copyto(best, along, where=closer)
+            np.copyto(indices, i, where=closer)
+    return best, indices
+
+
 def _in_box(px, py, cx, cy, w, h, yaw):
     c, s = math.cos(yaw), math.sin(yaw)
     dx, dy = px - cx, py - cy
-    bx, by = c * dx + s * dy, -s * dx + c * dy
     with np.errstate(invalid="ignore"):
+        bx, by = c * dx + s * dy, -s * dx + c * dy
         return (np.abs(bx) <= w / 2) & (np.abs(by) <= h / 2)
 
 

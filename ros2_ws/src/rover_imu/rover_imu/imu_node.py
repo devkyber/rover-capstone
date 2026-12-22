@@ -1,7 +1,7 @@
 """ROS node: MPU-9250 FIFO -> sensor_msgs/Imu at 200 Hz, MagneticField at 50 Hz.
 
 Topics (frame imu_mpu, the MPU's own axes):
-  /imu/mpu/data_raw  sensor_msgs/Imu (orientation unknown: covariance[0] = -1)
+  /imu/mpu/data_raw  sensor_msgs/Imu (offset-corrected acceleration, no orientation)
   /imu/mpu/mag       sensor_msgs/MagneticField (tesla)
   /imu/mpu/status    std_msgs/String JSON (who_am_i, mag, rate, overflows, error)
 
@@ -11,8 +11,11 @@ i2c_address (0x68). If the sensor is absent or stops answering, the node keeps r
 """
 import signal
 import json
+import math
+from pathlib import Path
 import time
 
+from ament_index_python.packages import get_package_share_directory
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -32,6 +35,10 @@ class ImuNode(Node):
         self.device = self.declare_parameter("device", default_dev).value
         self.i2c_address = int(self.declare_parameter("i2c_address", 0x68).value)
         self.frame = self.declare_parameter("frame_id", "imu_mpu").value
+        path = Path(get_package_share_directory("rover_imu")) / "config" / "mpu_accel.json"
+        self.accel_bias = tuple(map(float, json.loads(path.read_text(encoding="utf-8"))["accel_bias_mps2"]))
+        if len(self.accel_bias) != 3 or not all(map(math.isfinite, self.accel_bias)):
+            raise ValueError("accel_bias_mps2 must contain three finite sensor-axis offsets")
         self.pub_imu = self.create_publisher(Imu, "/imu/mpu/data_raw", 50)
         self.pub_mag = self.create_publisher(MagneticField, "/imu/mpu/mag", 10)
         self.pub_status = self.create_publisher(String, "/imu/mpu/status", 1)
@@ -98,7 +105,8 @@ class ImuNode(Node):
             msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(t_ns, 1_000_000_000)
             msg.orientation_covariance[0] = -1.0
             msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z = s.gyro
-            msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z = s.accel
+            msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z = (
+                value - bias for value, bias in zip(s.accel, self.accel_bias))
             self.pub_imu.publish(msg)
         self.count += n
         if mag:
@@ -113,7 +121,8 @@ class ImuNode(Node):
         self.rate = self.count / max(now - self._rate_t, 1e-3)
         self.count, self._rate_t = 0, now
         st = {"ok": self.mpu is not None and not self.error, "error": self.error,
-              "interface": self.interface, "device": self.device, "rate_hz": round(self.rate, 1)}
+              "interface": self.interface, "device": self.device, "rate_hz": round(self.rate, 1),
+              "accel_bias_mps2": self.accel_bias}
         if self.mpu:
             st.update(who_am_i=self.mpu.who_am_i, magnetometer=self.mpu.has_mag,
                       fifo_overflows=self.mpu.fifo_overflows)

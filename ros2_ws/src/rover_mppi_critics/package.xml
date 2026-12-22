@@ -2,13 +2,17 @@
 <package format="3">
   <name>rover_mppi_critics</name>
   <version>0.1.0</version>
-  <description>Swerve-aware MPPI critic: penalises steering-angle changes of the rover's four wheels.</description>
+  <description>MPPI critics for swerve steering and time-indexed people avoidance.</description>
   <maintainer email="rover@example.com">rover</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>nav2_mppi_controller</depend>
   <depend>pluginlib</depend>
+  <depend>rclcpp</depend>
+  <depend>rover_interfaces</depend>
+  <depend>tf2</depend>
   <depend>xtensor</depend>
+  <depend>xsimd</depend>
   <export>
     <build_type>ament_cmake</build_type>
   </export>

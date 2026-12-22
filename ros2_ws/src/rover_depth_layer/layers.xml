@@ -1,0 +1,5 @@
+<library path="rover_depth_layer">
+  <class name="rover_depth_layer::RetainedObstacleLayer" type="rover_depth_layer::RetainedObstacleLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>Paint current occupancy only. Withdrawn marks leave the other layers' evidence intact.</description>
+  </class>
+</library>

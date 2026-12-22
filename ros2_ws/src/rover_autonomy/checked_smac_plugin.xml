@@ -1,0 +1,5 @@
+<library path="rover_checked_smac_planner">
+  <class name="rover_autonomy/CheckedSmacPlanner" type="rover_autonomy::CheckedSmacPlanner" base_class_type="nav2_core::GlobalPlanner">
+    <description>SmacPlanner2D with locked start/goal bounds and path endpoint checks.</description>
+  </class>
+</library>

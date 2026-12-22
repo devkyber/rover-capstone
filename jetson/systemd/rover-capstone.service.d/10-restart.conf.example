@@ -1,0 +1,13 @@
+# Drop-in for rover-capstone.service: restart the stack if its launch process dies.
+# Install (rover, service stopped): sudo cp 10-restart.conf.example /etc/systemd/system/rover-capstone.service.d/10-restart.conf
+#                                  sudo systemctl daemon-reload
+# Nodes inside the launch already respawn on their own (autonomy.launch.py);
+# this covers the launch process itself. It adds nothing to the unit's
+# ordering. Check separately that `systemctl cat rover-capstone.service`
+# has no After=/Wants=network-online.target: the rover must boot without Wi-Fi.
+[Unit]
+StartLimitIntervalSec=0
+
+[Service]
+Restart=on-failure
+RestartSec=3

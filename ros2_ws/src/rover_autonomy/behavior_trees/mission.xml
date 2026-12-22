@@ -1,0 +1,158 @@
+<root main_tree_to_execute="RoverMission">
+  <BehaviorTree ID="RoverMission">
+    <Fallback name="MissionEvent">
+      <Sequence name="OperatorCommand">
+        <IsCommand/>
+        <Fallback>
+          <Sequence><IsCancel/><CancelMission/></Sequence>
+          <Sequence><IsSaveMap/><SaveMap/></Sequence>
+          <Sequence><IsPause/><IsActive/><PauseMission/></Sequence>
+          <Sequence><IsResume/><IsPaused/><ResumeMission/></Sequence>
+          <Sequence><IsHome/><ReturnHome name="OperatorHome"/></Sequence>
+          <Sequence><IsExploreCommand/><StartExplore/></Sequence>
+          <Sequence><IsPatrolCommand/><StartPatrol/></Sequence>
+          <Sequence><IsGotoCommand/><StartGoto/></Sequence>
+          <AlwaysSuccess/>
+        </Fallback>
+      </Sequence>
+      <Sequence><IsDriveReport/><CheckDriveReport/></Sequence>
+      <Sequence><IsEstopReport/><PauseForEstop/></Sequence>
+      <Sequence><IsPrecisionTick/><DriveFinalApproach/></Sequence>
+      <Sequence name="MissionTick">
+        <IsMissionTick/>
+        <CheckDriveAvailability/>
+        <RefreshMapPose/>
+        <ForceSuccess>
+          <Sequence><IsActive/><CheckBatteryReturn/></Sequence>
+        </ForceSuccess>
+        <ObserveFlipLocalization/>
+        <ForceSuccess>
+          <Sequence><ShouldStartRetrace/><BeginRetraceHome/></Sequence>
+        </ForceSuccess>
+        <Fallback name="MissionMode">
+          <Sequence name="RetraceHome">
+            <HasRetrace/>
+            <Inverter><ResumeAfterRetrace/></Inverter>
+            <ForceSuccess>
+              <Sequence>
+                <CanRunRetrace/>
+                <CheckRetraceProgress/>
+                <CanRunRetrace/>
+                <PrepareBreadcrumbPath/>
+                <ForceSuccess>
+                  <Sequence>
+                    <TakeRetraceResult/>
+                    <Fallback>
+                      <Sequence><RetraceSucceeded/><CompleteRetrace/></Sequence>
+                      <RecordRetraceFailure/>
+                    </Fallback>
+                  </Sequence>
+                </ForceSuccess>
+                <CanRunRetrace/>
+                <Fallback>
+                  <Sequence><MissingBreadcrumbPath/><FailMissingBreadcrumbs/></Sequence>
+                  <Sequence><RetraceRetriesExhausted/><FailBlockedRetrace/></Sequence>
+                  <FollowDrivenPath/>
+                </Fallback>
+              </Sequence>
+            </ForceSuccess>
+          </Sequence>
+          <Sequence name="NavigateMission">
+            <ForceSuccess>
+              <Sequence name="LocalizationRetreat">
+                <UseExplorationHealth/>
+                <AssessExplorationHealth/>
+                <Fallback>
+                  <Sequence><CancelForLocalization/><RequestNavCancel/></Sequence>
+                  <Sequence><ConsumeForLocalization/><DrainLocalizationGoal/></Sequence>
+                  <Sequence><CanTryRetreat/><SendLocalizationRetreat/></Sequence>
+                  <Sequence><IsRetreating/><ReportLocalizationRetreat/></Sequence>
+                  <AlwaysSuccess/>
+                </Fallback>
+              </Sequence>
+            </ForceSuccess>
+            <ForceSuccess>
+              <Sequence name="NavigationRecovery">
+                <CanRecoverNavigation/>
+                <ConfirmLandingReference/>
+                <RecoverNavigation/>
+              </Sequence>
+            </ForceSuccess>
+            <ForceSuccess>
+              <Sequence><IsPrecisionMission/><AdvanceFinalApproach/></Sequence>
+            </ForceSuccess>
+            <ForceSuccess>
+              <Sequence><CheckActiveProgress/><CheckStall/></Sequence>
+            </ForceSuccess>
+            <Fallback name="DispatchMission">
+              <Sequence name="Explore">
+                <CanExplore/>
+                <Fallback>
+                  <Sequence>
+                    <HasMapPose/>
+                    <ForceSuccess><Sequence><NoTerminalResult/><CheckFrontierProgress/></Sequence></ForceSuccess>
+                    <ForceSuccess>
+                      <Sequence>
+                        <PrepareFrontierSearch/>
+                        <ForceSuccess>
+                          <Sequence>
+                            <TakeFrontierResult/>
+                            <Fallback>
+                              <Sequence><FrontierSucceeded/><RecordFrontierReached/></Sequence>
+                              <RetryFrontierEarlyAbort/>
+                              <RecordFrontierFailure/>
+                            </Fallback>
+                          </Sequence>
+                        </ForceSuccess>
+                        <SelectFrontier/>
+                      </Sequence>
+                    </ForceSuccess>
+                  </Sequence>
+                  <ReportMissingMapPose/>
+                </Fallback>
+              </Sequence>
+              <Sequence name="Waypoints">
+                <CanRunWaypoints/>
+                <ForceSuccess>
+                  <Sequence name="HandleWaypointResult">
+                    <TakeWaypointResult/>
+                    <Fallback>
+                      <Sequence><WaypointSucceeded/><RecordWaypointReached/></Sequence>
+                      <RetryEarlyAbort/>
+                      <Sequence>
+                        <RecordWaypointFailure/>
+                        <ForceSuccess>
+                          <Sequence>
+                            <WaypointRetriesExhausted/>
+                            <IfThenElse>
+                              <IsPatrol/>
+                              <SkipWaypoint/>
+                              <FailPointMission/>
+                            </IfThenElse>
+                          </Sequence>
+                        </ForceSuccess>
+                      </Sequence>
+                    </Fallback>
+                    <ForceSuccess>
+                      <Sequence>
+                        <ReachedEndOfWaypoints/>
+                        <Fallback>
+                          <Sequence><PatrolReachedNone/><FailPatrol/></Sequence>
+                          <Sequence><PatrolLoops/><RestartPatrol/></Sequence>
+                          <CompletePointMission/>
+                        </Fallback>
+                      </Sequence>
+                    </ForceSuccess>
+                  </Sequence>
+                </ForceSuccess>
+                <ForceSuccess><Sequence><NeedsWaypoint/><SendWaypoint/></Sequence></ForceSuccess>
+              </Sequence>
+              <AlwaysSuccess/>
+            </Fallback>
+          </Sequence>
+        </Fallback>
+        <PublishMissionStatus/>
+      </Sequence>
+    </Fallback>
+  </BehaviorTree>
+</root>

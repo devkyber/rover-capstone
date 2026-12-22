@@ -1,0 +1,164 @@
+"""Astra 24. From the S17f worktree run python path/to/s17_acceptance.py.
+
+Uses Node, pytest, numpy, PyYAML and the built drive_equivalence fake bus.
+Pass --native PATH for a nonstandard build and --node PATH if needed.
+The portable MSVC adapter exercises the drive core without the ROS/JSON front
+end. Humble must also run the normal equivalence and S20 write-status tests.
+No vehicle connection, device or live actuator is used.
+"""
+import argparse
+from itertools import product, permutations
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import yaml
+
+ROOT = Path.cwd()
+SRC = ROOT / 'ros2_ws/src'
+D = SRC / 'rover_drive/test'
+E = SRC / 'rover_estimation/test'
+sys.path[:0] = [str(D), str(E), *(str(p) for p in SRC.glob('rover_*'))]
+import check_drive_equivalence as drive
+import check_face_sources as producers
+import check_face_replay as slopes
+import check_face_orderings as orderings
+
+# G, a19review/flips.txt, first stable inverted window at 1797012817.3196044.
+# Receipt offsets in microseconds. Every recorded state in this slice is INVERTED.
+G = (0,11930,52444,206840,219498,760861,761122,761230,761381,761522,
+     854119,854280,854391,854499,854602,854711,854812,901707,949391,1017116,
+     1570873,1574581,1575965,1576981,1595333,1596601,1609083,1609791,
+     1628463,1628779,1631205,1653999,2189533,2195546,2195787,2195930,
+     2196037,2196136,2196288,2196426,2196535,2200349,2208258,2259948,
+     2791828,2792769,2792953,2793087,2793206,2793319,2793426,2797655,
+     2798945,2799638,2818015,2902026,2907064,2991243,2999670)
+
+
+def host_adapter():
+    """Only the MSVC transport omits JSON battery parsing and extra status keys."""
+    native = drive.native_trace
+
+    def trace(executable, params, events, sim=False):
+        rows = [(t, op, *drive.REFERENCE[1].cell_voltage(args[0])) if op == 'battery'
+                else (t, op, *args) for t,op,*args in events]
+        return native(executable, params, rows, sim)
+
+    def compare(executable, name, params, events, sim=False):
+        expected = drive.reference_trace(params, events, sim)
+        actual = trace(executable, params, events, sim)
+        assert len(expected) == len(actual) > 0, name
+        for got, ref in zip(actual, expected):
+            assert all(drive.equal(value, ref[0][key]) for key,value in got[0].items()), name
+            assert drive.equal(got[1:], ref[1:]), name
+        return actual
+
+    drive.native_trace, drive.compare = trace, compare
+
+
+def wrong_epoch():
+    """A stale replay cannot seize a mapping even with a larger timestamp."""
+    node = SimpleNamespace(inverted=True, _face_stamp_ns=5,
+                           _face_clock_epoch='live', flip_source='estimation')
+    api = drive.REFERENCE[0].DriveNode
+    for epoch,confirmed in [('prior-boot',True), ('live',False)]:
+        packet = SimpleNamespace(face_confirmed=confirmed, face_clock_epoch=epoch,
+                                 face_stamp_ns=10**12, state=3, inverted=False)
+        for callback in [api._on_manual, api._on_flip]:
+            callback(node,packet)
+            assert node.inverted and node._face_stamp_ns == 5
+
+
+def check_writes(exe, cfg, source, cases, expected_face, n, start):
+    """Match every command against a fixed-face run, including turns and strafing."""
+    warm = drive.start(0.)
+    motion = []
+    for j in range(n):
+        t = round(start + .02*j, 7)
+        vx,vy,wz = ((.10,.02,0.),(.07,-.02,.05),(.10,0.,0.))[j*3//n]
+        motion.extend([drive.command(t,vx,vy,wz,source=source), (t,'cycle')])
+
+    def run(events):
+        timeline = sorted(warm + events + motion, key=lambda e:e[0])
+        return drive.compare(exe, (cfg['flip_axis'], source, events[:2]), cfg, timeline)[-n:]
+
+    reference = run([(0.,'correction',expected_face,0)])
+    assert len(reference) == n
+    for name, events in cases:
+        actual = run(events)
+        assert len(actual) == n
+        for j,(row,truth) in enumerate(zip(actual,reference)):
+            s = row[0]
+            assert s['ready'] and s['source'] == source and s['inverted'] == expected_face, (name,j,s)
+            assert s['wheel_write']['moving'], (name,j,'stop')
+            # Identical full write streams preclude new holds, jerk or oscillation
+            # from mapping arbitration. No inference about measured chassis jerk.
+            assert drive.equal(row[1:], truth[1:]), (name,j,row,truth)
+
+
+def regressions(exe):
+    params = yaml.safe_load((D.parent/'config/rover.yaml').read_text(encoding='utf8'))['drive']['ros__parameters']
+    assert params['max_drive_raw'] == 70
+    wrong_epoch()
+    count = 0
+    for axis,source in product(('roll','pitch'),('nav','teleop')):
+        cfg = dict(params, port='sim', flip_axis=axis)
+        full = [(.03+t/1e6,'face',True,1,t*1000) for t in G]
+        gap = [r for r in full if not .53 <= r[0] < 2.53]
+        # Restart reports are provisional until actual alignment or settlement.
+        provisional = [(1+j*.05,'face',False,2+j%2,None) for j in range(25)]
+        check_writes(exe,cfg,source,[('G',full),('G gap',gap),
+                                     ('G gap + restart',gap+provisional)],True,151,.03)
+        count += 3*151
+        for face in [False,True]:
+            cases = []
+            # Old latched correction, retained slope alignment and a delayed
+            # duplicate. Cross both arrival orders and source-time ties.
+            for k,order in enumerate(permutations([
+                ('correction',not face,100), ('face',face,3,200), ('face',not face,2,None)])):
+                cases.append((f'cold-{k}',[(.1+j*.02,*e) for j,e in enumerate(order)]))
+            for k,order in enumerate(permutations([
+                ('correction',face,500), ('face',not face,1-int(face),500)])):
+                cases.append((f'tie-{k}',[(.1+j*.02,*e) for j,e in enumerate(order)]))
+            cases.append(('offline correction',[(.05,'face',not face,1-int(face),50),
+                           (2.,'correction',face,200), (2.1,'face',not face,3,50)]))
+            check_writes(exe,cfg,source,cases,face,50,2.2)
+            count += len(cases)*50
+    print('Independent moving cycles',count,flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--native', type=Path)
+    parser.add_argument('--node', default=shutil.which('node'))
+    args = parser.parse_args()
+    possible = [ROOT/'build/rover_drive/drive_equivalence',
+                ROOT/'build/rover_drive/drive_equivalence.exe',
+                ROOT/'private/team/s17f/portable_equivalence.exe']
+    exe = args.native or next((p for p in possible if p.is_file()),None)
+    if not __debug__ or not exe or not exe.is_file() or not args.node:
+        parser.error('Use normal Python with --native <built fake-bus executable> and --node <node>')
+    exe = str(exe.resolve())
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path), PYTHONDONTWRITEBYTECODE='1',
+               PYTEST_DISABLE_PLUGIN_AUTOLOAD='1')
+    subprocess.run([args.node,ROOT/'station/web/test_face_clock.mjs'],check=True)
+    subprocess.run([sys.executable,'-m','pytest','-q','-p','no:cacheprovider',
+                    D/'test_shipped_drive_config.py',D/'test_face_provenance.py',
+                    E/'test_estimator_face_time.py',SRC/'rover_core/test/test_flip.py'],
+                   env=env,check=True)
+    if Path(exe).name == 'portable_equivalence.exe':
+        host_adapter()
+    else:
+        subprocess.run([sys.executable,D/'check_steer_command_status.py',exe],env=env,check=True)
+    drive.main(exe)
+    regressions(exe)
+    slopes.main(exe)
+    producers.main(exe)
+    orderings.main(exe)
+
+
+if __name__ == '__main__':
+    main()

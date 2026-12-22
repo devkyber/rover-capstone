@@ -1,0 +1,21 @@
+# A narrow shoe obstacle and a crossing person with two visible legs. The
+# northern stair opening is visible only to depth. Coordinates in metres.
+name: terrain_crossing
+size: [7, 4.6]
+start: [1.0, 2.18, 0]
+walls:
+  - [0.0, 0.0, 7.0, 0.0, 7.0, 4.6, 0.0, 4.6, 0.0, 0.0]
+boxes:
+  - [1.9, 0.48, 1.0, 0.76, 0]
+  - [5.8, 4.04, 0.83, 0.78, 0]
+low:
+  - [2.70, 2.18, 0.27, 0.13, 10, 0.065]
+  - [4.48, 1.17, 0.23, 0.62, 0, 0.08]
+drops:
+  - [4.75, 3.54, 1.5, 0.94, 0, 0.42]
+people:
+  - path: [[3.63, 0.65], [3.63, 3.89]]
+    speed: 0.32
+    radius: 0.24
+    leg_spacing: 0.245
+    leg_radius: 0.047

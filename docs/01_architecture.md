@@ -42,7 +42,7 @@ flowchart LR
     subgraph Jetson
       DXL["dynamixel_driver"] -- "/rover/wheel_states" --> EST
       MPU["rover_imu"] -- "/imu/mpu/data_raw, /imu/mpu/mag" --> EST
-      RS["realsense2_camera"] -- "/camera/imu, color, depth" --> EST
+      RS["realsense2_camera"] -- "/camera/camera/imu, characterized gyro" --> EST
       RS -- "color" --> VO["visual odometry"]
       LID["rover_lidar"] -- "/scan" --> SLAM["slam_toolbox"]
       VO -- "/vo/odom" --> EST
@@ -64,9 +64,12 @@ Topic names are the intended contract; each driver node documents its own
 parameters when it is written. `cmd mux` gives teleop priority over Nav2 so an
 operator can always take over.
 
-What exists now (2026-12-09): the cmd mux and swerve controller live inside
-`drive_node` (`/cmd_vel/teleop` wins for 1 s over `/cmd_vel/nav`); the
-D455 IMU and visual odometry are not used; there is no `scout_bridge` yet.
+The cmd mux and swerve controller live inside `drive_node`.
+`/cmd_vel/teleop` takes priority over `/cmd_vel/nav`.
+The D455 IMU is recorded whenever published. The estimator uses its gyro
+when a [matching characterization](05_estimation.md#calibrated-magnetic-heading-and-camera-gyro)
+and the MPU cross-check qualify the sample. Visual odometry and
+`scout_bridge` are planned.
 Layers 2–4 are `rover_autonomy` (slam_toolbox, Nav2 and `mission_node`,
 [06](06_autonomy.md)). `rover_sim` replaces the servos and sensors with
 models so the same nodes run without the vehicle ([09](09_simulation.md)).
@@ -74,7 +77,7 @@ models so the same nodes run without the vehicle ([09](09_simulation.md)).
 ## Frame tree
 
 ```text
-map ─(slam_toolbox)→ odom ─(rover_estimation)→ base_link ─(flip)→ chassis_link ─(static)→ laser, camera_link, imu_mpu, ...
+map ─(flip_localization)→ odom ─(rover_estimation)→ base_link ─(flip)→ chassis_link ─(static)→ laser, camera_link, imu_mpu, ...
 ```
 
 - `chassis_link` is fixed to the body. All sensor mounts are static

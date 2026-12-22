@@ -10,8 +10,7 @@ after, as an MCAP clip when something worth learning from happens:
                (an intervention: what the autonomy did is the label)
     estop      E-STOP pressed
     escape     the unstick behaviour fired (rover_autonomy/escape.py)
-    failed     the mission manager gave a goal up ("failed", "could not reach",
-               "no progress", "blocked")
+    failed     the mission entered FAILED
     manual     /rover/clip/command {"reason": "..."} (Station or CLI)
 
     <run folder>/clips/<HHMMSS>_<reason>/   MCAP, zstd; plus the small topics
@@ -33,7 +32,7 @@ import rclpy
 import rosbag2_py
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from .sensor_qos import sensor_input_qos
 from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import Bool, String
 from geometry_msgs.msg import Twist
@@ -41,10 +40,12 @@ from geometry_msgs.msg import Twist
 STREAMS = {   # topic: (type name, class, rate key)
     "/camera/camera/depth/image_rect_raw": ("sensor_msgs/msg/Image", Image, "depth_hz"),
     "/camera/camera/color/image_raw": ("sensor_msgs/msg/Image", Image, "color_hz"),
-    "/camera/camera/depth/camera_info": ("sensor_msgs/msg/CameraInfo", CameraInfo, "info_hz"),
-    "/camera/camera/color/camera_info": ("sensor_msgs/msg/CameraInfo", CameraInfo, "info_hz"),
+    # Keep these small messages at source rate: native depth needs the exact
+    # aligned CameraInfo stamp to certify that RGB was present in its frameset.
+    "/camera/camera/depth/camera_info": ("sensor_msgs/msg/CameraInfo", CameraInfo, None),
+    "/camera/camera/color/camera_info": ("sensor_msgs/msg/CameraInfo", CameraInfo, None),
+    "/camera/camera/aligned_depth_to_color/camera_info": ("sensor_msgs/msg/CameraInfo", CameraInfo, None),
 }
-FAIL_WORDS = ("failed", "could not reach", "no progress", "blocked")
 
 
 class ClipRecorder(Node):
@@ -54,20 +55,19 @@ class ClipRecorder(Node):
         self.pre_s = p("pre_s", 30.0).value
         self.post_s = p("post_s", 10.0).value
         self.min_gap_s = p("min_gap_s", 60.0).value
-        self.rates = {"depth_hz": p("depth_hz", 5.0).value, "color_hz": p("color_hz", 2.0).value,
-                      "info_hz": 0.5}
+        self.rates = {"depth_hz": p("depth_hz", 5.0).value, "color_hz": p("color_hz", 2.0).value}
         self.root = os.path.expanduser(p("video_root", "~/rover-capstone/logs/clips").value)
         self.buf = collections.deque()           # (t, topic, serialized bytes)
         self.last_kept = {}
         self.lock = threading.Lock()
         self.session = None
         self.mission_active = False
-        self.last_detail = ""
+        self.last_mission_state = None
         self.last_clip = -1e9
         self.pending = None                      # (reason, trigger time)
         for topic, (_, cls, key) in STREAMS.items():
             self.create_subscription(cls, topic, lambda m, t=topic, k=key: self._on_raw(t, k, m),
-                                     qos_profile_sensor_data, raw=True)
+                                     sensor_input_qos, raw=True)
         self.create_subscription(Twist, "/cmd_vel/teleop", self._on_teleop, 10)
         self.create_subscription(Bool, "/rover/estop", self._on_estop, 10)
         self.create_subscription(String, "/rover/escape_event", self._on_escape, 10)
@@ -80,7 +80,7 @@ class ClipRecorder(Node):
     # ── buffer ───────────────────────────────────────────────────────
     def _on_raw(self, topic, key, data):
         now = time.monotonic()
-        if now - self.last_kept.get(topic, 0.0) < 1.0 / self.rates[key] - 0.01:
+        if key is not None and now - self.last_kept.get(topic, 0.0) < 1.0 / self.rates[key] - 0.01:
             return
         self.last_kept[topic] = now
         with self.lock:
@@ -108,11 +108,15 @@ class ClipRecorder(Node):
             s = json.loads(m.data)
         except ValueError:
             return
-        self.mission_active = s.get("state", "IDLE") not in ("IDLE", "FAILED", "")
-        d = (s.get("detail") or "").lower()
-        if d != self.last_detail and any(w in d for w in FAIL_WORDS):
+        if not isinstance(s, dict) or not isinstance(s.get("state"), str):
+            return
+        state = s["state"]
+        self.mission_active = state in ("GOTO", "EXPLORE", "PATROL", "RETURN")
+        # A temporary hold such as "turn blocked" must leave the clip
+        # window available for an actual failure, including "no route".
+        if state == "FAILED" and self.last_mission_state != state:
             self.trigger("failed")
-        self.last_detail = d
+        self.last_mission_state = state
 
     def _on_run(self, m):
         try:

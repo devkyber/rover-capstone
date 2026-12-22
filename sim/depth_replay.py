@@ -26,6 +26,7 @@ from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 
 from rover_autonomy.depth_filter import DepthConfig, deproject, process
+from rover_autonomy.native_depth import native_depth
 
 R_CL_OPT = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]], float)   # optical -> camera_link (RealSense)
 
@@ -65,7 +66,7 @@ def fit_floor(pts):
         return None
     q = pts[best]
     c = q.mean(0)
-    n = np.linalg.svd(q - c)[2][-1]
+    n = np.linalg.svd(q - c, full_matrices=False)[2][-1]
     if n[2] < 0:
         n = -n
     return n, -n @ c, best.sum() / len(pts)
@@ -98,15 +99,15 @@ def main():
         if K is None or i % a.every:
             continue
         m = deserialize_message(data, Img)
-        frames.append(np.frombuffer(m.data, np.uint16).reshape(m.height, m.width) * scale)
+        view, units = native_depth(m.data, m.width, m.height, m.step, m.encoding, m.is_bigendian, scale)
+        frames.append((view.astype(np.float32) * units, (K[0], K[4], K[2], K[5])))
     if not frames:
         sys.exit("no depth frames")
-    intr = (K[0], K[4], K[2], K[5])
     print(f"{len(frames)} frames, fx {K[0]:.1f}, mount {mxyz} rpy {mrpy}, base_height {cfg.base_height}")
 
     heights, pitches, rolls, inl = [], [], [], []
     counts_cfg, counts_fit = [], []
-    for z in frames:
+    for z, intr in frames:
         rays, zz = deproject(z, *intr, 2)
         ok = (zz > cfg.min_range) & (zz < 2.0)
         pts = (rays[ok] * zz[ok, None]) @ R0.T + t0              # base_link, configured mount
@@ -122,42 +123,38 @@ def main():
             inl.append(frac)
         o, dr, fl, st = process(z, intr, R0, t0, cfg)
         counts_cfg.append((st["obstacles"], st["drops"], st["floor"]))
-    H, P, Rl = np.median(heights), np.median(pitches), np.median(rolls)
-    print(f"floor fits {len(heights)}/{len(frames)}: camera {H:.3f} m above the fitted floor "
-          f"(config: {t0[2] + cfg.base_height:.3f}); floor tilt in base_link pitch {P:+.2f} deg, roll {Rl:+.2f} deg")
-    # corrected mount: rotate so the fitted floor is level, height = fitted height
-    Rc = rpy(math.radians(-Rl), math.radians(P), 0) @ R0
-    tc = t0.copy()
-    tc[2] = H - cfg.base_height
-    for z in frames:
-        o, dr, fl, st = process(z, intr, Rc, tc, cfg)
-        counts_fit.append((st["obstacles"], st["drops"], st["floor"]))
-    c0, c1 = np.median(counts_cfg, 0), np.median(counts_fit, 0)
-    print(f"per frame (median) obstacles / drops / floor cells: configured {c0.astype(int).tolist()}, "
-          f"fitted mount {c1.astype(int).tolist()}")
-    print(f"corrected mount_rpy_deg ~ [{mrpy[0] - Rl:.1f}, {mrpy[1] + P:.1f}, {mrpy[2]:.1f}], "
-          f"camera height {H:.3f} m above the floor")
+    print(f"floor fits {len(heights)}/{len(frames)}")
+    print("configured median obstacle / drop / floor cells", np.median(counts_cfg, 0).tolist())
+    if heights:
+        H, P, Rl = np.median(heights), np.median(pitches), np.median(rolls)
+        print(f"camera {H:.3f} m above fitted floor, tilt in base_link pitch {P:+.2f}°, roll {Rl:+.2f}°")
+        Rc = rpy(math.radians(-Rl), math.radians(P), 0) @ R0
+        tc = t0.copy()
+        tc[2] = H - cfg.base_height
+        for z, intr in frames:
+            _, _, _, st = process(z, intr, Rc, tc, cfg)
+            counts_fit.append((st["obstacles"], st["drops"], st["floor"]))
+        print("fitted median obstacle / drop / floor cells", np.median(counts_fit, 0).tolist())
 
     if a.png:
         import cv2
-        z = frames[len(frames) // 2]
+        z, intr = frames[len(frames) // 2]
         v = np.clip(z / 3.0 * 255, 0, 255).astype(np.uint8)
         img = cv2.applyColorMap(v, cv2.COLORMAP_TURBO)
         img[z == 0] = 0
-        rays, zz = deproject(z, *intr, 1)
-        pts = (rays * zz[:, None]) @ R0.T + t0
-        h = (pts[:, 2] + cfg.base_height).reshape(z.shape)
-        valid = (z >= cfg.min_range) & (z <= cfg.max_range)
-        band = cfg.noise_k * cfg.noise_coeff * (z ** 2)
-        obst = valid & (h >= np.maximum(cfg.obstacle_min, band)) & (h <= cfg.obstacle_max)
-        floor = valid & (np.abs(h) < np.maximum(cfg.floor_band, band))
+        extra = {}
+        process(z, intr, R0, t0, cfg, extra)
         over = img.copy()
-        over[obst] = (0, 0, 255)
-        over[floor] = (0, 200, 0)
+        for key, color in (("obstacle_points_base", (0, 0, 255)), ("floor_points_base", (0, 200, 0))):
+            optical = (extra[key] - t0) @ R0
+            u = np.rint(intr[0] * optical[:, 0] / optical[:, 2] + intr[2]).astype(int)
+            v = np.rint(intr[1] * optical[:, 1] / optical[:, 2] + intr[3]).astype(int)
+            over[v, u] = color
         out = np.hstack([img, over])
         if mrpy[0] == 180.0:
             out = np.hstack([cv2.rotate(img, cv2.ROTATE_180), cv2.rotate(over, cv2.ROTATE_180)])
-        cv2.imwrite(a.png, out)
+        if not cv2.imwrite(a.png, out):
+            sys.exit("could not write PNG")
         print("wrote", a.png)
 
 

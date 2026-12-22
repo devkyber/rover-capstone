@@ -81,6 +81,30 @@ def make(**kw):
 
 
 class TestEstimator(unittest.TestCase):
+    def test_settled_face_selects_one_transform_for_pose_and_chassis(self):
+        yaw = 0.73
+        base = quat_to_rot(quat_from_rpy(0., 0., yaw))
+        for axis, angles, flip in (
+                ("roll", (math.pi, 0.), np.diag([1., -1., -1.])),
+                ("pitch", (0., math.pi), np.diag([-1., 1., -1.]))):
+            with self.subTest(axis=axis):
+                est = Estimator(EstimatorConfig(), WHEELS, RADIUS, axis=axis)
+                est.kf.q = quat_from_rpy(0., 0., yaw)
+                est._flip_update(est.kf.up_in_chassis(), 0., 0.)
+                np.testing.assert_array_equal(quat_to_rot(est.chassis_quat_in_base()), np.eye(3))
+
+                est.kf.q = quat_from_rpy(*angles, yaw)
+                est._flip_update(est.kf.up_in_chassis(), 0., 2.)
+                self.assertEqual(est.flip_status.state, "TRANSITION")
+                np.testing.assert_array_equal(quat_to_rot(est.chassis_quat_in_base()), np.eye(3))
+
+                est._flip_update(est.kf.up_in_chassis(), 0., 3.)
+                self.assertEqual(est.flip_status.state, "INVERTED")
+                chassis_in_base = quat_to_rot(est.chassis_quat_in_base())
+                np.testing.assert_array_equal(chassis_in_base, flip)
+                np.testing.assert_allclose(quat_to_rot(est.base_quat()), base, atol=1e-12)
+                np.testing.assert_allclose(base @ chassis_in_base, est.kf.R, atol=1e-12)
+
     def test_quiet_window_with_nonintegral_sample_count(self):
         est = make()
         frequency = 197.3  # Neither 1 s nor 0.4 s ends exactly on a sample.
@@ -203,6 +227,49 @@ class TestEstimator(unittest.TestCase):
         sim.run(est, Twist2D(), 2.5)          # 0.5 s ramp down, then 1 s at rest
         self.assertTrue(est.aligned)
         self.assertLess(np.linalg.norm(est.base_position()), 1e-6)
+
+
+class TestStartupVibration(unittest.TestCase):
+    # Rounded stationary raw MPU gyro mean from the 16 December startup capture.
+    bias = np.array([.02830, -.01456, .00815])
+    amplitude = np.array([.278, .176, .040])
+
+    def feed(self, est, frequency=10., wheel_rate=0., shocks=()):
+        wheels = [WheelMeasurement(w.name, 0., 0., wheel_rate) for w in WHEELS]
+        aligned_at = None
+        for k in range(2 * HZ):
+            t = k / HZ
+            if k % 4 == 0:
+                est.add_wheels(t, wheels)
+            accel = self.amplitude * math.sin(2 * math.pi * frequency * t)
+            accel[2] += GRAVITY
+            if k in shocks:
+                accel[0] += 2.75
+            est.add_imu(t, self.bias, accel)
+            if est.aligned and aligned_at is None:
+                aligned_at = t
+                np.testing.assert_allclose(est.kf.bg, self.bias, atol=1e-6)
+        return aligned_at
+
+    def test_startup_tone_aligns_only_after_one_second_and_never_triggers_zupt(self):
+        est = make()
+        aligned_at = self.feed(est)
+        self.assertIsNotNone(aligned_at)
+        self.assertGreaterEqual(aligned_at, 1.)
+        self.assertLess(aligned_at, 1.5)
+        self.assertEqual(est.counts["zupt"], 0)
+        self.assertFalse(est.still)
+
+    def test_moving_wheels_prevent_initial_alignment(self):
+        for frequency in (0., 10.):
+            with self.subTest(frequency=frequency):
+                self.assertIsNone(self.feed(make(), frequency=frequency, wheel_rate=1.))
+
+    def test_low_frequency_motion_prevents_initial_alignment(self):
+        self.assertIsNone(self.feed(make(), frequency=2.))
+
+    def test_irregular_shocks_over_tone_prevent_initial_alignment(self):
+        self.assertIsNone(self.feed(make(), shocks=(17, 59, 127, 174, 233, 311, 367)))
 
 
 class NoWheelTest(unittest.TestCase):

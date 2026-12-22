@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+from rover_autonomy.@module@ import main
+
+if __name__ == "__main__":
+    main()

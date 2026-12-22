@@ -8,24 +8,50 @@
     exploration and the mission manager.</description>
   <maintainer email="rover@example.com">rover</maintainer>
   <license>MIT</license>
+  <license file="models/LICENSE">Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+  <build_depend>nlohmann-json-dev</build_depend>
+  <build_depend>eigen</build_depend>
+  <depend>rclcpp</depend>
+  <depend>behaviortree_cpp_v3</depend>
+  <depend>nav2_core</depend>
+  <depend>nav2_costmap_2d</depend>
+  <depend>nav2_smac_planner</depend>
+  <depend>pluginlib</depend>
+  <exec_depend>ament_index_python</exec_depend>
   <exec_depend>rclpy</exec_depend>
-  <exec_depend>std_msgs</exec_depend>
-  <exec_depend>nav_msgs</exec_depend>
-  <exec_depend>geometry_msgs</exec_depend>
-  <exec_depend>nav2_msgs</exec_depend>
+  <exec_depend>rover_mission_bt</exec_depend>
+  <depend>builtin_interfaces</depend>
+  <depend>std_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav2_msgs</depend>
   <exec_depend>action_msgs</exec_depend>
-  <exec_depend>tf2_ros</exec_depend>
-  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>unique_identifier_msgs</exec_depend>
+  <depend>tf2_ros</depend>
+  <depend>tf2_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <exec_depend>stereo_msgs</exec_depend>
   <exec_depend>sensor_msgs_py</exec_depend>
-  <exec_depend>rover_interfaces</exec_depend>
+  <exec_depend>message_filters</exec_depend>
+  <depend>rover_interfaces</depend>
   <exec_depend>rover_core</exec_depend>
+  <exec_depend>rover_drive</exec_depend>
+  <exec_depend>rover_lidar</exec_depend>
   <exec_depend>slam_toolbox</exec_depend>
   <exec_depend>nav2_common</exec_depend>
   <exec_depend>navigation2</exec_depend>
-  <exec_depend>nav2_regulated_pure_pursuit_controller</exec_depend>
   <exec_depend>rover_mppi_critics</exec_depend>
+  <exec_depend>rover_depth_layer</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
-  <exec_depend>python3-numpy</exec_depend>
+  <depend>python3-numpy</depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
   <test_depend>python3-pytest</test_depend>
-  <export><build_type>ament_python</build_type></export>
+  <test_depend>rosgraph_msgs</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>ament_cmake_test</test_depend>
+  <test_depend>nav2_regulated_pure_pursuit_controller</test_depend>
+  <export><build_type>ament_cmake</build_type></export>
 </package>

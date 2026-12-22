@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>rover_depth_layer</name>
+  <version>0.1.0</version>
+  <description>Occupancy-only Nav2 layer for independently retained depth objects.</description>
+  <maintainer email="rover@example.com">rover</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>nav2_costmap_2d</depend>
+  <depend>rclcpp</depend>
+  <depend>pluginlib</depend>
+  <depend>sensor_msgs</depend>
+  <depend>tf2</depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>nav2_util</test_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

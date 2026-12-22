@@ -14,12 +14,12 @@
 # A stack under load takes about two cores; four at once on an 8-core laptop
 # starved Nav2 (behaviour-tree ticks missed, action servers timing out).
 # Keep JOBS x 2 below the Docker VM's core count. Long cases first.
-# Results: logs/sim_results/<world>_<scenario>[_s<seed>].json/.png
+# Results: logs/sim_results/<world>_<scenario>[_s<seed>][_soc<SOC>].json/.png
 set -o pipefail
 cd "$(dirname "$0")/.."
 JOBS=${JOBS:-2}
 CASES=("$@")
-[ ${#CASES[@]} -eq 0 ] && CASES=(warehouse:patrol lab:explore lab:battery:0.205 lab:safety)
+[ ${#CASES[@]} -eq 0 ] && CASES=(warehouse:patrol lab:explore lab:battery:0.205:41 lab:safety)
 IMG=rover-sim:humble
 docker rm -f $(docker ps -aq --filter name=rover-scn-) >/dev/null 2>&1
 HASH=$(cd ros2_ws/src && find . -type f -not -path '*/__pycache__/*' -not -path '*/.pytest_cache/*' | LC_ALL=C sort | xargs shasum | shasum | cut -c1-12)

@@ -1,0 +1,160 @@
+// Differential late-shoe campaign: clear and blocked corridors, independent
+// asymmetric walls, live-topic gaps, whole-selector restarts and vacancy.
+#include <random>
+@FIXTURE@
+
+struct Box {XY centre, half;};
+Points surface(Box b)
+{
+  Points result;
+  for (int i=0;i<=6;++i) for (double sign:{-1.,1.}) {
+    const double a=-1.+i/3.;
+    result.push_back(b.centre+XY{a*b.half.x,sign*b.half.y});
+    result.push_back(b.centre+XY{sign*b.half.x,a*b.half.y});
+  }
+  return result;
+}
+bool contact(const Pose & pose,XY half,Box box)
+{
+  const XY delta=box.centre-pose.position;
+  const auto x=direction(pose.yaw),y=direction(pose.yaw+pi/2);
+  for (XY axis:{XY{1,0},XY{0,1},x,y}) {
+    const double body=half.x*std::abs(axis.dot(x))+half.y*std::abs(axis.dot(y));
+    const double obstacle=box.half.x*std::abs(axis.x)+box.half.y*std::abs(axis.y);
+    if (std::abs(delta.dot(axis))>=body+obstacle) {return false;}
+  }
+  return true;
+}
+struct Metrics {
+  std::vector<double> lateral;
+  int reversals=0, stopped=0;
+  double previous=0., idle=0., longest=0.;
+  void add(Velocity v,double dt) {
+    lateral.push_back(v.y);
+    if (std::abs(v.y)>.01) {reversals+=previous*v.y<0.;previous=v.y;}
+    if (v.speed()<.03) {++stopped;idle+=dt;} else {idle=0.;}
+    longest=std::max(longest,idle);
+  }
+  double jerk95(double dt) const {
+    std::vector<double> values;
+    for(size_t i=2;i<lateral.size();++i) {
+      values.push_back(std::abs(lateral[i]-2*lateral[i-1]+lateral[i-2])/(dt*dt));
+    }
+    std::sort(values.begin(),values.end());
+    return values[size_t(.95*(values.size()-1))];
+  }
+};
+void property(uint32_t seed,int index,double face)
+{
+  // Each face gets independent geometry rather than a mirrored seed.
+  std::mt19937 rng(seed);
+  const auto random=[&](double a,double b){return a+(b-a)*double(rng())/rng.max();};
+  Sim sim,base;
+  Pose pose{},reference{};
+  const bool blocking=(index/2)%2;
+  const double dt=.1,speed=blocking ? random(.12,.18) : random(.08,.18);
+  const double sign=rng()%2 ? 1. : -1.;
+  double lower=random(.35,.6),upper=random(.35,.65);
+  const double edge=sign*random(.35,.5);
+  const double hy=random(.035,.09);
+  const Box shoe{{blocking ? random(.9,1.15) : random(1.1,1.7),
+      blocking ? random(-.025,.025) : edge+sign*hy},{random(.07,.16),hy}};
+  const Box other{{random(1.8,2.5),sign*random(.48,.7)},{random(.04,.12),random(.03,.08)}};
+  const double outer=std::max(std::abs(shoe.centre.y)+hy,
+    std::abs(other.centre.y)+other.half.y)+.04;
+  (sign>0 ? upper : lower)=std::max(sign>0 ? upper : lower,outer);
+  if(blocking) {
+    // A narrow wall on the distractor's side and a usable passage opposite.
+    (sign>0 ? lower : upper)=random(.95,1.25);
+  }
+  auto retained=surface(shoe);
+  const auto second=surface(other);
+  retained.insert(retained.end(),second.begin(),second.end());
+  const int appear=5+int(rng()%20),blind=appear+3+int(rng()%5);
+  const int restart=blind+3+int(rng()%15),mode=index%6;
+  const int withdrawal=blocking ? 1000 : 120+int(rng()%20);
+  Metrics measured,control;
+  for(int i=0;i<160;++i) {
+    const double time=20.+i*dt;
+    if(i==restart) {sim=Sim{};} // Discard ALL selector state, including occupancy.
+    sim.t=base.t=time; sim.odom_pose_=pose;base.odom_pose_=reference;
+    sim.points_.clear();base.points_.clear();
+    Points walls;
+    for(double x=-1.;x<4.5;x+=.04) {
+      walls.push_back({x,-lower});walls.push_back({x,upper});
+    }
+    for(auto p:walls) {sim.points_.push_back(pose.local(p));base.points_.push_back(reference.local(p));}
+    const bool visible=i>=appear&&i<blind,present=i<withdrawal;
+    const Sim::Header h{sim.now().nanoseconds()};
+    // Object transport is independent of the two live topics and is replayed
+    // after a complete selector restart, even without a subsequent pair.
+    if(i==appear || i==restart || i==withdrawal) {
+      sim.on_objects({h,i>=appear&&present ? retained : Points{}});
+    }
+    const bool receive=i>=appear && (mode==0 || (mode==1&&i<blind) ||
+      (mode==2&&i%7==0) || (mode==3&&i>=restart+8) || mode==4);
+    const Points current=visible ? retained : Points{};
+    const Points candidates=present&&i>=blind ? retained : Points{};
+    if(receive&&i%2)sim.join_view(false,h,candidates);
+    sim.join_view(true,h,current);
+    if(receive&&!(i%2))sim.join_view(false,h,candidates);
+    if(mode==4 && i%5==0) {
+      sim.on_objects({{20*second_ns}, {}});
+      sim.join_view(false,{20*second_ns},{});
+    }
+    sim.guard.clear();base.guard.clear();
+    if(visible)for(auto p:retained)sim.guard.push_back(pose.local(p));
+    // Base 265851a retains its guard through the native blackout (the paired
+    // native fixtures verify that producer behavior). Both arms use the same
+    // unchanged floor, wheel and swept-guard functions and forward demand.
+    if(visible || (blocking&&i>=appear))for(auto p:retained)base.guard.push_back(reference.local(p));
+    const auto ask=rotate({speed,0.},-pose.yaw);
+    sim.on_smoothed({ask.x,ask.y,std::clamp(-2*pose.yaw,-.3,.3)});
+    base.send(base.apply_floor({speed,0.,0.},time).first);
+    const auto v=sim.out,b=base.out;
+    const auto world=rotate({v.x,v.y},pose.yaw);
+    measured.add({world.x,world.y,v.yaw},dt);control.add(b,dt);
+    for(int j=0;j<5;++j) {
+      const double step=dt/5;
+      pose.position=pose.position+rotate({step*v.x,step*v.y},pose.yaw+step*v.yaw/2);
+      pose.yaw+=step*v.yaw;
+      reference.position=reference.position+rotate({step*b.x,step*b.y},reference.yaw+step*b.yaw/2);
+      reference.yaw+=step*b.yaw;
+      if(present&&i>=appear) {
+        require(!contact(pose,sim.half_,shoe)&&!contact(pose,sim.half_,other),"shoe contact");
+        require(!contact(reference,base.half_,shoe),"invalid base contact fixture");
+      }
+      const double radius=sim.half_.y*std::abs(std::cos(pose.yaw))+sim.half_.x*std::abs(std::sin(pose.yaw));
+      require(pose.position.y-radius>-lower&&pose.position.y+radius<upper,"wall contact");
+    }
+    if(!blocking)require(pose.position.x+1.e-8>=reference.position.x,"progress below base");
+    require(measured.reversals<=control.reversals,"lateral reversals above base");
+    require(measured.stopped<=control.stopped,"added stop");
+    require(measured.longest<=1.,"idle over one second");
+    if(i>=appear&&i<withdrawal&&i!=restart)require(!sim.occupancy_.empty(),"lost unresolved occupancy");
+    if(i>=withdrawal)require(sim.occupancy_.empty(),"vacancy did not replace occupancy");
+  }
+  require(measured.jerk95(dt)<=control.jerk95(dt)+1.e-8,"lateral jerk above base");
+  require(pose.position.x+1.e-8>=reference.position.x,"progress below base");
+  if(!blocking)require(pose.position.x+1.e-8>=16*speed,"progress below clear base");
+  require(measured.stopped<8,"stopped fraction above five percent");
+  (void)face; // Native pixel fixtures exercise the face-dependent sensor frames.
+}
+}
+int main(int argc,char **argv)
+{
+  const uint32_t first=argc>1?uint32_t(std::stoul(argv[1])):0x534475;
+  const int count=argc>2?std::stoi(argv[2]):512;
+  int failed=0,contacts=0,stops=0,idles=0;
+  for(int i=0;i<count;++i) {
+    try{r::property(first+uint32_t(i),i,i%2 ? -1. : 1.);}
+    catch(const std::exception &e){
+      ++failed; const std::string reason=e.what();
+      contacts+=reason.find("contact")!=std::string::npos;
+      stops+=reason=="added stop";idles+=reason=="idle over one second";
+      std::cerr<<"seed="<<first+uint32_t(i)<<" face="<<(i%2?-1:1)<<" "<<reason<<'\n';
+    }
+  }
+  std::cout<<"cases="<<count<<" failures="<<failed<<" contacts="<<contacts<<" added_stops="<<stops<<" idle_over_1s="<<idles<<'\n';
+  return failed?1:0;
+}

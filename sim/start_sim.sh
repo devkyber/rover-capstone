@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start the software-in-the-loop rover on this computer (Docker, any OS with
 # Docker Desktop). Builds the image once, builds the workspace, launches
-# rover_sim/sim.launch.py, and serves the Station protocol on localhost:8000.
+# rover_drive/drive.launch.py profile:=sim, and serves the Station protocol on localhost:8000.
 #   sim/start_sim.sh [lab|warehouse|path/to/world.yaml]
 # Then: python3 station/station.py  and connect the page to "localhost".
 # Stop: docker rm -f rover-sim
@@ -18,5 +18,5 @@ docker run -d --name rover-sim -p 8000:8000 \
 docker exec rover-sim bash -c "cd /ws && source /opt/ros/humble/setup.bash && \
   colcon --log-base build_vol/log build --build-base build_vol/build --install-base build_vol/install --symlink-install" | tail -2
 docker exec -d rover-sim bash -c "source /ws/build_vol/install/setup.bash && \
-  ros2 launch rover_sim sim.launch.py world:=$WORLD > /root/rover-capstone/logs/sim_launch.log 2>&1"
+  ros2 launch rover_drive drive.launch.py profile:=sim world:=$WORLD > /root/rover-capstone/logs/sim_launch.log 2>&1"
 echo "Simulation '$WORLD' starting; Station address: localhost (log: logs/sim_launch.log)"

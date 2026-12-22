@@ -35,9 +35,9 @@ assumes them; [06](06_autonomy.md)):
 - **LiDAR on the flip axis.** Turning over mirrors anything off the axis
   (y → −y for a roll flip). SLAM keeps the laser offset it saw first, so an
   off-axis LiDAR would leave a constant position error after every flip.
-- **D455 level, on the chassis mid-plane, facing forward.** It then sees the
-  floor ahead the same way on both faces; a downward tilt would look up
-  after a flip. Its mount goes in `rover_autonomy/config/depth.yaml`.
+- **D455 faces forward.** A level camera on the chassis mid-plane preserves
+  similar floor coverage on both faces. A fixed downward tilt points up after
+  a roll flip. See the [D455 mount calculation and calibration](03_setup.md#d455-depth-and-mount).
 
 Removed from the old vehicle: Clegg hammer and its cylinder, STRING
 wind/release servos, camera pan servo, Arducam B0201, BMI088, Nano Clegg
@@ -170,10 +170,9 @@ vehicle 2026-12-08, drive from the 2026-12-09 sketch):
 ```
 
 The present configuration is for nominal 200 mm wheels. The drive and
-estimator share `wheel_radius: 0.100` in
-[`rover.yaml`](../ros2_ws/src/rover_drive/config/rover.yaml). The footprint is
-the provisional tyre sweep from the USD model. Measure the loaded rolling
-radius and the assembled clearance before treating them as field values.
+estimator share the radius in [rover.yaml](../ros2_ws/src/rover_drive/config/rover.yaml).
+The footprint is the provisional tyre sweep from the USD model.
+[Loaded rolling-radius calibration](05_estimation.md#wheel-radius-and-lidar-range-check)
 
 Mass: 3.04 kg complete, weighed 2026-12-09 with the 100 mm wheels
 (`sim/physics/flip_study.py` uses it).

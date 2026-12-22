@@ -1,5 +1,6 @@
 # slam_toolbox online async mapping with the D800 scan. The map frame starts
-# at the rover's start pose; slam_toolbox publishes map -> odom.
+# at the rover's start pose. Autonomy launch passes this TF cadence to
+# flip_localization, which broadcasts map -> odom from SLAM's published poses.
 slam_toolbox:
   ros__parameters:
     solver_plugin: solver_plugins::CeresSolver
@@ -11,12 +12,14 @@ slam_toolbox:
     odom_frame: odom
     map_frame: map
     base_frame: base_link
-    scan_topic: /scan_upright        # rover_autonomy/scan_upright: stays upright through a flip
+    scan_topic: /scan_upright        # rover_lidar/scan_upright: stays upright through a flip
     mode: mapping
     debug_logging: false
     throttle_scans: 1
+    # The adapter checks at 20 Hz and advances TF with the upright scan stamp.
+    # A faster timer does not increase the scan or pose-fit rate.
     transform_publish_period: 0.05
-    map_update_interval: 2.0
+    map_update_interval: 3.0      # grid rebuild and scan matching share the mapper lock
     resolution: 0.05
     max_laser_range: 12.0          # indoor; the D800 reaches farther
     minimum_time_interval: 0.3
@@ -32,16 +35,20 @@ slam_toolbox:
     scan_buffer_maximum_scan_distance: 10.0
     link_match_minimum_response_fine: 0.1
     link_scan_maximum_distance: 1.5
-    loop_search_maximum_distance: 3.0
+    # Keep candidate chains local in repetitive aisles. The correlation
+    # window below also bounds how far a match can move the current scan.
+    loop_search_maximum_distance: 2.0
     do_loop_closing: true
     loop_match_minimum_chain_size: 10
     loop_match_maximum_variance_coarse: 3.0
     loop_match_minimum_response_coarse: 0.35
     loop_match_minimum_response_fine: 0.45
-    correlation_search_space_dimension: 0.5
-    correlation_search_space_resolution: 0.01
+    # Keep nearly the same capture window with one quarter as many coarse
+    # XY samples. This grid is independent of the published occupancy grid.
+    correlation_search_space_dimension: 0.48
+    correlation_search_space_resolution: 0.02
     correlation_search_space_smear_deviation: 0.1
-    loop_search_space_dimension: 8.0
+    loop_search_space_dimension: 2.0     # full width in metres, centred on the scan
     loop_search_space_resolution: 0.05
     loop_search_space_smear_deviation: 0.03
     distance_variance_penalty: 0.5

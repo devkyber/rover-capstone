@@ -1,0 +1,58 @@
+"""Offline Astra 16 differential checks. Rebuild traces with finaldepth.py 4r base,
+cold2.py in each staged drive tree, and the portable drive comparison.
+"""
+from pathlib import Path
+from xml.etree import ElementTree as ET
+import re,json,pytest
+R=Path(__file__).resolve().parent
+def traces(name):
+    log=(R/(name+'-final.log')).read_text()
+    return [dict(re.findall(r'(\w+)=([0-9.\-]+)',x)) for x in log.split('face=')[1:]]
+def test_no_blind_contacts_or_unverified_crossing():
+    b,c=map(traces,['base','4r'])
+    assert len(b)==len(c)==10
+    assert [x['crossing'] for x in c if 'crossing' in x]==[x['crossing'] for x in b if 'crossing' in x]==['0']*8
+def test_no_extra_reversals():
+    b,c=map(traces,['base','4r'])
+    assert all(float(y['reversals'])<=float(x['reversals']) for x,y in zip(b,c) if 'reversals' in x)
+def test_no_longer_idle_or_stop_go():
+    b,c=map(traces,['base','4r'])
+    assert all(float(y['idle'])<=float(x['idle']) and float(y['stopped'])<=float(x['stopped']) for x,y in zip(b,c) if 'idle' in x)
+def test_lateral_handover():
+    b,c=map(traces,['base','4r'])
+    assert [x['delay'] for x in c if 'delay' in x]==[x['delay'] for x in b if 'delay' in x]==['0','0']
+def test_drive_restart_with_live_inverted_classifier():
+    for n in ['base','17','stack']:
+        counts=re.findall(r'wrong (\d+) of 50',(R/(n+'-slope.log')).read_text())
+        assert counts==['0']*4,(n,counts)
+def test_estimator_restart_g_dropout_and_manual():
+    for n in ['17','stack']:
+        data=json.loads((R/n/'private/team/s17/s17c_result.json').read_text())
+        assert len(data['probes'])==16 and all(x['s17c']['wrong_face']==x['s17c']['stopped']==0 for x in data['probes'].values())
+def test_s20():
+    assert 'identical base/S20 raw bus and feedback cycles 2850' in (R/'20-nativepair.log').read_text()
+    for name in ('20','stack'):
+        assert 'Core-only status probe PASS' in (R/(name+'-status.log')).read_text()
+def test_mission_delta():
+    def metrics(n):
+        return [(t.get('name'),t.find('failure') is None,[(v.get('name'),v.get('value')) for v in t.iter('property') if v.get('name')!='callback_wall_ms']) for t in ET.parse(R/(n+'-missions.xml')).iter('testcase')]
+    assert len(metrics('base'))==67
+    for n in ('17','20','4r'):
+        assert metrics(n)==metrics('base')
+        assert (R/(n+'-common.log')).read_text()==(R/'base-common.log').read_text()
+def test_ebr():
+    for label,num in zip('EBR',(42,59,336)):
+        data=json.loads((R.parent/f'wts4r/private/s4r/{label}/paired.json').read_text())
+        assert len(data['pairs'])==num
+        assert all(x['info']['candidate'+s][key]>=x['info']['base'+s][key]-1e-9 for x in data['pairs'] for s in ('','_strict') for key in ('scale','selector_scale'))
+    import numpy as np
+    meta=json.loads((R.parent/'wts4/private/s4e/R/metadata.json').read_text())
+    frames=0;ghosts=0
+    with (R/'4r/private/s4r/R/candidate.out').open() as f:
+        for row in f:
+            if row.split(' ',1)[0].strip()!='objects':continue
+            tf=np.array(meta[frames]['correction'])
+            points=np.array(row.split()[1:],float).reshape(-1,2)@tf[:2,:2].T+tf[:2,3]
+            ghosts+=bool(np.any(np.linalg.norm(points-[.698,.332],axis=1)<.08))
+            frames+=1
+    assert (frames,ghosts)==(857,0)

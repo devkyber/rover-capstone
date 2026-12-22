@@ -52,12 +52,12 @@ def encode_grid(data, width, height, resolution, max_cells=MAX_CELLS):
 
 
 class AutonomyRelay:
-    def __init__(self, node, broadcast, map_frame="map", base_frame="base_link"):
+    def __init__(self, node, broadcast, map_frame="map", base_frame="base_link", *, shared_tf=None):
         self.node = node
         self.broadcast = broadcast                    # callable(text)
         self.map_frame, self.base_frame = map_frame, base_frame
-        self.tf = Buffer()
-        self.tf_listener = TransformListener(self.tf, node)
+        self.tf = Buffer() if shared_tf is None else shared_tf
+        self.tf_listener = TransformListener(self.tf, node) if shared_tf is None else None
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         node.create_subscription(OccupancyGrid, "/map", self._on_map, latched)
         node.create_subscription(Path, "/plan", self._on_plan, 10)
@@ -94,17 +94,22 @@ class AutonomyRelay:
         self.map_dirty = True
 
     def _on_plan(self, m):
-        pts = [(p.pose.position.x, p.pose.position.y) for p in m.poses]
-        step = max(1, len(pts) // 150)
-        pts = pts[::step] + (pts[-1:] if pts and (len(pts) - 1) % step else [])
-        self.plan_msg = json.dumps({"type": "plan", "points": [[round(x, 2), round(y, 2)] for x, y in pts]},
+        count = len(m.poses)
+        step = max(1, count // 150)
+        samples = m.poses[::step]
+        if count and (count - 1) % step:
+            samples.append(m.poses[-1])
+        points = [[round(p.pose.position.x, 2), round(p.pose.position.y, 2)] for p in samples]
+        self.plan_msg = json.dumps({"type": "plan", "points": points},
                                    separators=(",", ":"))
         self.plan_dirty = True
 
     def _on_mission(self, m):
         try:
-            self.mission = json.loads(m.data)
-            self.mission_at = time.monotonic()
+            status = json.loads(m.data)
+            if isinstance(status, dict) and isinstance(status.get("state"), str):
+                self.mission = status
+                self.mission_at = time.monotonic()
         except ValueError:
             pass
 
@@ -141,7 +146,7 @@ class AutonomyRelay:
 
     def _map_pose(self):
         now = time.monotonic()
-        if now - self._pose_at < 0.04:            # telemetry may run at 50 Hz
+        if now - self._pose_at < 0.1:             # plot pose at up to 10 Hz
             return self._pose
         self._pose_at = now
         try:
@@ -171,6 +176,7 @@ class AutonomyRelay:
         if mission:
             nav["mission"] = {k: mission.get(k) for k in (
                 "state", "detail", "goal", "waypoints", "index", "loop", "frontiers", "home",
+                "drive_ready", "estop", "pilot_reason", "depth_movers", "scan_age_s",
                 "nav_ready", "free_m2", "battery_rtb", "elapsed_s", "reached", "failed", "events", "blacklist")}
         if sim:
             nav["sim"] = {k: sim.get(k) for k in ("world", "truth", "contacts", "in_contact",
@@ -184,6 +190,11 @@ class AutonomyRelay:
         if cmd is None or cmd["action"] == "save_map":
             return None
         action = cmd["action"]
+        # Both the selector and the pilot consume this command. Suppress
+        # duplicates before publishing, only with a recent 5 Hz heartbeat.
+        if (action == "explore" and self.mission and self.mission.get("state") == "EXPLORE"
+                and 0 <= time.monotonic() - self.mission_at < .5):
+            return "MISSION EXPLORE already active"
         if action in ("goto", "patrol"):
             grid = self.map_info
             if grid is None:

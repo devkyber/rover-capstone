@@ -1,7 +1,7 @@
 import math
 import struct
 
-from rover_lidar.ld_protocol import PACKET, PacketReader, ScanAssembler, crc8
+from rover_lidar.ld_protocol import PACKET, Packet, PacketReader, ScanAssembler, crc8
 
 
 def packet(start_deg, dists, speed=3600, step_deg=0.165):
@@ -59,3 +59,35 @@ def test_packet_captured_from_the_rover():
     assert abs(pkt.angles_deg[0] - 115.14) < 1e-9
     assert abs(pkt.angles_deg[-1] - 116.96) < 1e-9
     assert pkt.ranges_m[0] == 0.191
+
+
+def test_completed_bearing_is_from_nearest_sample_before_turn_wrap():
+    assembler = ScanAssembler(resolution_deg=1)
+    assembler.MAX_GAP_DEG = 360.0  # sparse synthetic turn; continuity is tested below
+    assembler.add(Packet(3600., [90.1, 90.2, 90.3, 359.8], [.21, .19, .20, .25], [1.]*4, 1))
+    ranges, _, _ = assembler.add(Packet(3600., [0.1], [.08], [2.], 2))
+    assert ranges[270] == .19
+    assert math.isclose(assembler.completed_bearings[270], math.radians(269.8), rel_tol=1e-7)
+    assert math.isclose(assembler.completed_bearings[0], math.radians(.2), rel_tol=1e-7)
+
+
+def _turn(assembler, step, skip=()):
+    out = []
+    for i in range(int(360 / step)):
+        a = i * step
+        if any(lo < a < hi for lo, hi in skip):
+            continue
+        out.append(assembler.add(Packet(3600., [a], [2.], [1.], i % 256)))
+    return [o for o in out if o is not None]
+
+
+def test_only_continuous_turns_are_published():
+    # Vehicle 2026-12-11: serial loss gave a 258-of-1800-beam first turn that seeded SLAM.
+    asm = ScanAssembler(resolution_deg=1)
+    for a in range(180, 360, 2):               # power-on mid-turn: never published
+        assert asm.add(Packet(3600., [float(a)], [2.], [1.], 0)) is None
+    assert _turn(asm, 1.8) == []               # closes the partial first turn (dropped)
+    assert len(_turn(asm, 1.8)) == 1           # closes a complete turn
+    assert len(_turn(asm, 1.8, skip=((90, 150),))) == 1   # closes the second complete turn
+    assert _turn(asm, 1.8) == []               # closes the turn with a 60 deg hole (dropped)
+    assert asm.dropped == 2

@@ -22,6 +22,9 @@ G_WORLD = np.array([0.0, 0.0, -GRAVITY])
 UP_FORCE = np.array([0.0, 0.0, GRAVITY])        # specific force at rest, odom frame
 
 P, V, TH, BG, BA = slice(0, 3), slice(3, 6), slice(6, 9), slice(9, 12), slice(12, 15)
+_I3 = np.eye(3)
+_I15 = np.eye(15)
+_DIAGONAL = np.diag_indices(15)
 
 
 # ── small rotation helpers ────────────────────────────────────────────────
@@ -95,8 +98,9 @@ def wrap(a):
 
 class Eskf:
     def __init__(self, gyro_noise, accel_noise, gyro_bias_rw, accel_bias_rw):
-        self.sg, self.sa = gyro_noise, accel_noise
-        self.sbg, self.sba = gyro_bias_rw, accel_bias_rw
+        self._transition = _I15.copy()
+        self._noise_diagonal = np.repeat(
+            [0., accel_noise ** 2, gyro_noise ** 2, gyro_bias_rw ** 2, accel_bias_rw ** 2], 3)
         self.reset()
 
     def reset(self):
@@ -114,7 +118,8 @@ class Eskf:
         return quat_to_rot(self.q)
 
     def up_in_chassis(self):
-        return self.R.T @ np.array([0.0, 0.0, 1.0])
+        w, x, y, z = self.q
+        return np.array([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)])
 
     def align(self, accel_mean, gyro_mean, yaw=0.0, sigma_tilt=math.radians(2),
               sigma_yaw=math.radians(0.5), sigma_bg=math.radians(0.5), sigma_ba=0.3):
@@ -122,12 +127,14 @@ class Eskf:
         self.reset()
         self.q = quat_mul(quat_from_rpy(0.0, 0.0, yaw), quat_from_up(accel_mean))
         self.bg = np.asarray(gyro_mean, float).copy()
+        # Attribute the magnitude residual to bias along the measured up axis.
+        self.ba = (np.linalg.norm(accel_mean) - GRAVITY) * self.up_in_chassis()
         diag = np.r_[[1e-6] * 3, [1e-4] * 3, [sigma_tilt ** 2] * 2, [sigma_yaw ** 2],
                      [sigma_bg ** 2] * 3, [sigma_ba ** 2] * 3]
         self.P = np.diag(diag)
 
-    def predict(self, gyro, accel, dt):
-        w = np.asarray(gyro, float) - self.bg
+    def predict(self, gyro, accel, dt, gyro_bias_scale=1.0):
+        w = np.asarray(gyro, float) - gyro_bias_scale * self.bg
         a = np.asarray(accel, float) - self.ba
         R = self.R
         acc_w = R @ a + G_WORLD
@@ -136,18 +143,16 @@ class Eskf:
         self.q = quat_mul(self.q, quat_exp(w * dt))
         self.q /= np.linalg.norm(self.q)
 
-        F = np.eye(15)
-        F[P, V] = np.eye(3) * dt
+        # The same blocks are overwritten every sample. The identity and
+        # structural zero blocks were set once when the filter was built.
+        F = self._transition
+        F[P, V] = _I3 * dt
         F[V, TH] = -R @ skew(a) * dt
         F[V, BA] = -R * dt
-        F[TH, TH] = np.eye(3) - skew(w) * dt
-        F[TH, BG] = -np.eye(3) * dt
-        Q = np.zeros(15)
-        Q[V] = self.sa ** 2 * dt
-        Q[TH] = self.sg ** 2 * dt
-        Q[BG] = self.sbg ** 2 * dt
-        Q[BA] = self.sba ** 2 * dt
-        self.P = F @ self.P @ F.T + np.diag(Q)
+        F[TH, TH] = _I3 - skew(w) * dt
+        F[TH, BG] = -_I3 * (dt * gyro_bias_scale)
+        self.P = F @ self.P @ F.T
+        self.P[_DIAGONAL] += self._noise_diagonal * dt
 
     def _update(self, name, r, H, Rn, gate=None):
         """Generic update; returns NIS, or None when the chi-square gate rejects it."""
@@ -161,7 +166,7 @@ class Eskf:
             return None
         K = self.P @ H.T @ Sinv
         dx = K @ r
-        IKH = np.eye(15) - K @ H
+        IKH = _I15 - K @ H
         self.P = IKH @ self.P @ IKH.T + K @ Rn @ K.T
         self.P = 0.5 * (self.P + self.P.T)
         self.p += dx[P]
@@ -183,25 +188,34 @@ class Eskf:
         return self._update("wheel", np.asarray(v_chassis) - vb, H,
                             np.diag(np.square(sigmas)), gate)
 
+    def update_scan_speed(self, residual, variance, chassis_direction, r_imu, gate=None):
+        """Apply a capture-interval velocity residual along one chassis-frame axis."""
+        Rt = self.R.T
+        H = np.zeros((1, 15))
+        H[0, V] = chassis_direction @ Rt
+        H[0, TH] = chassis_direction @ skew(Rt @ self.v)
+        H[0, BG] = -chassis_direction @ skew(r_imu)
+        return self._update("lidar", [residual], H, [[variance]], gate)
+
     def update_zupt(self, sigma):
         H = np.zeros((3, 15))
-        H[:, V] = np.eye(3)
-        return self._update("zupt", -self.v, H, np.eye(3) * sigma ** 2)
+        H[:, V] = _I3
+        return self._update("zupt", -self.v, H, _I3 * sigma ** 2)
 
     def update_zaru(self, gyro_mean, sigma):
         """At rest the mean gyro reading is the bias."""
         H = np.zeros((3, 15))
-        H[:, BG] = np.eye(3)
-        return self._update("zaru", np.asarray(gyro_mean) - self.bg, H, np.eye(3) * sigma ** 2)
+        H[:, BG] = _I3
+        return self._update("zaru", np.asarray(gyro_mean) - self.bg, H, _I3 * sigma ** 2)
 
     def update_gravity(self, accel_mean, sigma, gate=None):
         """At rest the accelerometer reads the up vector times g, plus bias."""
         f = self.R.T @ UP_FORCE
         H = np.zeros((3, 15))
         H[:, TH] = skew(f)
-        H[:, BA] = np.eye(3)
+        H[:, BA] = _I3
         return self._update("gravity", np.asarray(accel_mean) - (f + self.ba), H,
-                            np.eye(3) * sigma ** 2, gate)
+                            _I3 * sigma ** 2, gate)
 
     def field_heading(self, mag_chassis):
         m = self.R @ np.asarray(mag_chassis, float)
@@ -221,5 +235,5 @@ class Eskf:
 
     def inflate(self, pos_sigma, vel_sigma):
         """Add uncertainty after an unmodelled event (landing after a flip, data gap)."""
-        self.P[P, P] += np.eye(3) * pos_sigma ** 2
-        self.P[V, V] += np.eye(3) * vel_sigma ** 2
+        self.P[P, P] += _I3 * pos_sigma ** 2
+        self.P[V, V] += _I3 * vel_sigma ** 2

@@ -1,0 +1,9 @@
+# The start is close enough that the upper lip is inside the D455's blind
+# range. The corridor continues beyond the edge at the lower floor height.
+name: drop_edge
+size: [8.0, 2.8]
+start: [0.82, 1.40, 0]
+walls:
+  - [0, 0, 8, 0, 8, 2.8, 0, 2.8, 0, 0]
+drops:
+  - [4.60, 1.40, 6.80, 2.80, 0, 0.32]  # lip x=1.20; lower floor to the hall end

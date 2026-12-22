@@ -1,47 +1,47 @@
-"""People detection: D455 colour + LiDAR range -> people positions in base_link.
-
-The costmap sees a person as two leg-sized LiDAR blobs, the same as a chair,
-and inflates them the same: the rover passes a walking person at 0.45 m and
-cannot know they will move. This node finds people in the colour image with
-a YOLO detector (COCO class 0, an exported ONNX model, e.g. YOLOv8n at
-320x320) and gives each one a position, so the autonomy can keep a larger
-distance (`/people/points` as a costmap source with its own inflation).
-
-Range comes from the LiDAR, not the depth image: colour and depth are not
-aligned on the rover, and a low D455 sees legs and the floor around them
-poorly, while the D800 sees legs at 0.15-12 m. For a box with centre column
-u:
-
-    bearing = atan2 of the colour ray (u, image centre row) turned into base_link
-    range   = the 20th percentile of /scan_upright within the box's angular width
-              (the nearest leg, not the wall behind the gap between them)
-
-    /people/detections  std_msgs/String  {"people": [{"x", "y", "conf"}], "backend", "ms"}
-    /people/points      PointCloud2      a ring of points (radius `mark_radius`)
-                                         around each person, base_link
-
-Inference backend, the first that loads: onnxruntime (TensorRT, CUDA, then
-CPU providers), else OpenCV DNN. No model file -> the node logs once and
-stays idle; it never stops the rover. Detections are an aid, not a safety
-function: the LiDAR costmap and collision monitor stay in charge.
-"""
+"""D455 NanoDet people detector with capture-time LiDAR range confirmations."""
 import math
+import struct
 
 import numpy as np
 
+from .person_inference import Detector, INPUT_SIZE, MODEL_NAME
+
 PERSON = 0
+CONFIDENCE = .45
+NMS_IOU = .60
+CLASSES = 80
+DISTANCE_BINS = np.arange(8, dtype=np.float32)
+RGB_MEAN = np.array([103.53, 116.28, 123.675], np.float32)
+RGB_STD = np.array([57.375, 57.12, 58.395], np.float32)
+MIN_IMAGE_AGE_NS = 60_000_000
+MAX_IMAGE_AGE_NS = 350_000_000
+_STAMP_CDR = {b"\x00\x00": struct.Struct(">iI"), b"\x00\x01": struct.Struct("<iI")}
 
 
-def letterbox(img, size):
-    """Resize keeping aspect into size x size; returns (CHW float32 0..1, scale, pad_x, pad_y)."""
+def image_stamp_ns(payload):
+    """Image starts with Header.stamp, just after the ROS 2 CDR encapsulation."""
+    codec = _STAMP_CDR.get(payload[:2])
+    if codec is None or len(payload) < 4 + codec.size:
+        return None
+    seconds, nanos = codec.unpack_from(payload, 4)
+    return seconds * 1_000_000_000 + nanos if nanos < 1_000_000_000 else None
+
+
+def letterbox(img):
+    """Match OpenCV Zoo's RGB NanoDet input and retain the pixel mapping."""
     import cv2
+
     h, w = img.shape[:2]
-    s = min(size / h, size / w)
-    nh, nw = int(round(h * s)), int(round(w * s))
-    out = np.full((size, size, 3), 114, np.uint8)
-    py, px = (size - nh) // 2, (size - nw) // 2
-    out[py:py + nh, px:px + nw] = cv2.resize(img, (nw, nh))
-    return out[:, :, ::-1].transpose(2, 0, 1).astype(np.float32)[None] / 255.0, s, px, py
+    nh = max(1, INPUT_SIZE * h // max(h, w))
+    nw = max(1, INPUT_SIZE * w // max(h, w))
+    py, px = (INPUT_SIZE - nh) // 2, (INPUT_SIZE - nw) // 2
+    out = np.zeros((INPUT_SIZE, INPUT_SIZE, 3), np.uint8)
+    resized = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA)
+    out[py:py + nh, px:px + nw] = resized
+    # OpenCV writes planar RGB directly, avoiding two full-size HWC float arrays.
+    blob = cv2.dnn.blobFromImage(out, mean=tuple(map(float, RGB_MEAN)), swapRB=True)
+    blob /= RGB_STD[None, :, None, None]
+    return blob, (nw / w, nh / h), (px, py)
 
 
 def nms(boxes, scores, iou):
@@ -62,21 +62,61 @@ def nms(boxes, scores, iou):
     return keep
 
 
-def decode_yolo(out, conf=0.4, iou=0.5, scale=1.0, pad=(0, 0)):
-    """YOLOv8 output (1, 4 + classes, N) -> person boxes (x0, y0, x1, y1, score) in image pixels."""
-    o = np.asarray(out)[0]
-    if o.shape[0] > o.shape[1]:
-        o = o.T
-    cx, cy, w, h = o[:4]
-    score = o[4 + PERSON]
-    k = score > conf
-    if not k.any():
-        return np.zeros((0, 5))
-    b = np.c_[cx[k] - w[k] / 2, cy[k] - h[k] / 2, cx[k] + w[k] / 2, cy[k] + h[k] / 2]
-    b = (b - np.array([pad[0], pad[1], pad[0], pad[1]])) / scale
-    s = score[k]
-    keep = nms(b, s, iou)
-    return np.c_[b[keep], s[keep]]
+def nanodet_heads(outputs):
+    """Pair class and distance tensors by grid size independently of backend order."""
+    heads = {}
+    for output in outputs:
+        if output.ndim == 3 and output.shape[0] == 1:
+            output = output[0]
+        if output.ndim != 2 or output.shape in heads:
+            raise ValueError(f"unexpected NanoDet output shape {output.shape}")
+        heads[output.shape] = output
+    levels = []
+    for stride in (8, 16, 32, 64):
+        grid = INPUT_SIZE // stride
+        if stride == 64:
+            # OpenCV Zoo's decoder accepts exports with three or four levels.
+            if len(heads) == 6:
+                break
+            if ((grid + 1) ** 2, CLASSES) in heads:
+                grid += 1
+        count = grid ** 2
+        levels.append((stride, grid, heads[(count, CLASSES)], heads[(count, 4 * len(DISTANCE_BINS))]))
+    if len(heads) != 2 * len(levels):
+        raise ValueError("unexpected number of NanoDet outputs")
+    return levels
+
+
+def decode_nanodet(outputs, shape, scale, pad, conf=CONFIDENCE):
+    """Decode only anchors whose highest-scoring class is COCO person."""
+    boxes = []
+    scores = []
+    for stride, grid, classes, distances in nanodet_heads(outputs):
+        probability = classes[:, PERSON]
+        confident = np.flatnonzero(np.isfinite(probability) & (probability >= conf))
+        hits = confident[classes[confident].argmax(axis=1) == PERSON]
+        if not len(hits):
+            continue
+        logits = distances[hits].reshape(-1, 4, len(DISTANCE_BINS))
+        weights = np.exp(logits - logits.max(axis=-1, keepdims=True))
+        offsets = (weights @ DISTANCE_BINS / weights.sum(axis=-1)) * stride
+        centers = np.c_[hits % grid, hits // grid] * stride + (stride - 1) / 2
+        corners = np.c_[centers - offsets[:, :2], centers + offsets[:, 2:]]
+        corners = (corners - np.tile(pad, 2)) / np.tile(scale, 2)
+        corners = np.clip(corners, 0, np.tile([shape[1] - 1, shape[0] - 1], 2))
+        valid = np.isfinite(corners).all(axis=1) & (corners[:, 2:] > corners[:, :2]).all(axis=1)
+        boxes.extend(corners[valid])
+        scores.extend(probability[hits[valid]])
+    if not boxes:
+        return np.empty((0, 5))
+    boxes, scores = np.asarray(boxes), np.asarray(scores)
+    keep = nms(boxes, scores, NMS_IOU)
+    return np.c_[boxes[keep], scores[keep]]
+
+
+def detect_people(detector, image):
+    blob, scale, pad = letterbox(image)
+    return decode_nanodet(detector(blob), image.shape[:2], scale, pad)
 
 
 def pixel_bearing(u, v, fx, fy, cx, cy, rotation):
@@ -105,45 +145,40 @@ def ring(x, y, radius, n=12):
     return np.c_[x + radius * np.cos(a), y + radius * np.sin(a)]
 
 
-class Detector:
-    """onnxruntime (TensorRT/CUDA/CPU) or OpenCV DNN, whichever loads."""
-
-    def __init__(self, path, size):
-        self.size, self.backend = size, None
-        try:
-            import onnxruntime as ort
-            prov = [p for p in ("TensorrtExecutionProvider", "CUDAExecutionProvider",
-                                "CPUExecutionProvider") if p in ort.get_available_providers()]
-            self.sess = ort.InferenceSession(path, providers=prov)
-            self.name = self.sess.get_inputs()[0].name
-            self.backend = "onnxruntime:" + self.sess.get_providers()[0]
-            return
-        except Exception:
-            pass
-        import cv2
-        self.net = cv2.dnn.readNetFromONNX(path)
-        self.backend = "opencv"
-
-    def __call__(self, blob):
-        if self.backend.startswith("onnxruntime"):
-            return self.sess.run(None, {self.name: blob})[0]
-        self.net.setInput(blob)
-        return self.net.forward()
+def image_bgr(data, height, width, step, encoding, rotate_180):
+    encoding = encoding.lower()
+    if encoding not in ("rgb8", "bgr8", "rgba8", "bgra8"):
+        return None
+    channels = 4 if "a" in encoding else 3
+    if len(data) != step * height or step < width * channels or min(width, height) <= 0:
+        return None
+    img = np.frombuffer(data, np.uint8).reshape(height, step)[:, :width * channels]
+    img = img.reshape(height, width, channels)[:, :, :3]
+    if encoding.startswith("rgb"):
+        img = img[:, :, ::-1]
+    return np.ascontiguousarray(img[::-1, ::-1] if rotate_180 else img)
 
 
-def main():
+def create_people_node(shared_tf=None):
+    from collections import deque
     import json
-    import os
+    from pathlib import Path
     import time
 
-    import rclpy
     import tf2_ros
-    from rclpy.executors import ExternalShutdownException
+    from ament_index_python.packages import get_package_share_directory
+    from rclpy.clock import ClockType
     from rclpy.node import Node
-    from rclpy.qos import qos_profile_sensor_data
+    from rclpy.qos import QoSProfile
+    from rclpy.serialization import deserialize_message
+    from rclpy.time import Time
+    from geometry_msgs.msg import Pose, PoseArray
     from sensor_msgs.msg import CameraInfo, Image, LaserScan, PointCloud2
     from sensor_msgs_py import point_cloud2
     from std_msgs.msg import Header, String
+    from .moving_obstacles import transform_xy
+    from rover_drive.sensor_qos import sensor_input_qos
+    from rover_lidar.scan_geometry import laser_axes
 
     def quat_rot(q):
         x, y, z, w = q.x, q.y, q.z, q.w
@@ -155,93 +190,156 @@ def main():
         def __init__(self):
             super().__init__("people")
             p = self.declare_parameter
-            self.model = os.path.expanduser(p("model", "~/rover-capstone/models/yolov8n_320.onnx").value)
-            self.size = p("input_size", 320).value
-            self.conf = p("confidence", 0.45).value
-            self.rate = p("rate_hz", 5.0).value
+            self.model = Path(get_package_share_directory("rover_autonomy")) / "models" / MODEL_NAME
             self.mark_radius = p("mark_radius", 0.30).value
             self.base = p("base_frame", "base_link").value
-            self.flip = p("rotate_180", True).value      # the D455 is mounted upside down
+            self.odom = p("odom_frame", "odom").value
+            self.max_inference_hz = p("max_inference_hz", 3.0).value
+            if not math.isfinite(self.max_inference_hz) or self.max_inference_hz <= 0:
+                raise ValueError("max_inference_hz must be positive and finite")
             self.det = None
-            if os.path.exists(self.model):
+            if self.model.is_file():
                 try:
-                    self.det = Detector(self.model, self.size)
+                    self.det = Detector(self.model, nanodet_heads)
                     self.get_logger().info(f"people: {self.model} on {self.det.backend}")
+                    for failure in self.det.failures:
+                        self.get_logger().warn(failure)
                 except Exception as e:
                     self.get_logger().error(f"people: cannot load {self.model}: {e}")
             else:
-                self.get_logger().warn(f"people: no model at {self.model}; idle")
-            self.tf = tf2_ros.Buffer()
-            tf2_ros.TransformListener(self.tf, self)
+                self.get_logger().error(f"people: missing {self.model}; export the ONNX before building rover_autonomy")
+            self.tf = tf2_ros.Buffer() if shared_tf is None else shared_tf
+            self.listener = tf2_ros.TransformListener(self.tf, self) if shared_tf is None else None
             self.info = None
-            self.scan_xy = np.zeros((0, 2))
+            self.images, self.scans = deque(maxlen=4), deque(maxlen=4)
             self.last = 0.0
-            self.create_subscription(CameraInfo, "/camera/camera/color/camera_info",
-                                     lambda m: setattr(self, "info", m), 1)
-            self.create_subscription(LaserScan, "/scan_upright", self._on_scan, qos_profile_sensor_data)
-            self.create_subscription(Image, "/camera/camera/color/image_raw", self._on_image,
-                                     qos_profile_sensor_data)
+            self.last_image_ns = 0
             self.pub = self.create_publisher(String, "/people/detections", 10)
             self.pub_pts = self.create_publisher(PointCloud2, "/people/points", 10)
-
-        def _on_scan(self, m):
-            try:
-                t = self.tf.lookup_transform(self.base, m.header.frame_id, rclpy.time.Time())
-            except Exception:
+            self.confirmed = self.create_publisher(PoseArray, "/people/confirmed", 1)
+            if self.det is None:
                 return
-            r = np.asarray(m.ranges, float)
-            a = m.angle_min + np.arange(len(r)) * m.angle_increment
-            ok = np.isfinite(r) & (r > m.range_min) & (r < m.range_max)
-            pts = np.c_[r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok]), np.zeros(ok.sum())]
-            R = quat_rot(t.transform.rotation)
-            tr = t.transform.translation
-            self.scan_xy = (pts @ R.T + [tr.x, tr.y, tr.z])[:, :2]
+            self.create_subscription(CameraInfo, "/camera/camera/color/camera_info",
+                                     lambda m: setattr(self, "info", m), sensor_input_qos)
+            self.create_subscription(LaserScan, "/scan_upright", self.scans.append, sensor_input_qos)
+            image_qos = QoSProfile(depth=1, reliability=sensor_input_qos.reliability,
+                                   durability=sensor_input_qos.durability)
+            # A raw take avoids converting the pixel array on frames we won't infer on.
+            self.create_subscription(Image, "/camera/camera/color/image_raw", self._on_image,
+                                     image_qos, raw=True)
+            self._image_timer = self.create_timer(.05, self._process_image)
+            self._image_timer.cancel()
 
-        def _on_image(self, m):
+        def _on_image(self, payload):
+            stamp = image_stamp_ns(payload)
+            if stamp is None or stamp <= self.last_image_ns or any(t == stamp for t, _ in self.images):
+                return
+            self.images.append((stamp, payload))
+            if self._image_timer.is_canceled():
+                self._image_timer.reset()
+
+        def _process_image(self):
             now = time.monotonic()
-            if self.det is None or self.info is None or now - self.last < 1.0 / self.rate:
+            clock = self.get_clock().now().nanoseconds
+            self.images = deque(((t, data) for t, data in self.images
+                                 if t > self.last_image_ns and clock - t <= MAX_IMAGE_AGE_NS), maxlen=4)
+            if not self.images:
+                self._image_timer.cancel()
                 return
-            self.last = now
+            if self.info is None or not self.scans:
+                return
+            if now - self.last < 1.0 / min(self.max_inference_hz, self.det.rate_hz):
+                return
+            # Allow capture-time TF and a nearby scan to arrive before inference.
+            for stamp_ns, payload in reversed(self.images):
+                if clock - stamp_ns >= MIN_IMAGE_AGE_NS:
+                    break
+            else:
+                return
+            stamp = Time(nanoseconds=stamp_ns, clock_type=ClockType.ROS_TIME)
+            scan_stamp, scan = min(((Time.from_msg(s.header.stamp), s) for s in self.scans),
+                                   key=lambda sample: abs((sample[0] - stamp).nanoseconds))
+            if not scan_stamp.nanoseconds or abs((stamp - scan_stamp).nanoseconds) > 150_000_000:
+                return
             try:
-                t = self.tf.lookup_transform(self.base, m.header.frame_id, rclpy.time.Time())
-            except Exception:
+                t = self.tf.lookup_transform(self.base, self.info.header.frame_id, stamp).transform
+                b = self.tf.lookup_transform(self.odom, self.base, stamp).transform
+                laser = self.tf.lookup_transform(self.odom, scan.header.frame_id, scan_stamp).transform
+            except tf2_ros.TransformException:
                 return
-            img = np.frombuffer(m.data, np.uint8).reshape(m.height, m.width, -1)[:, :, :3]
-            if m.encoding.lower().startswith("rgb"):
-                img = img[:, :, ::-1]
-            if self.flip:
-                img = img[::-1, ::-1]
+            self.last, self.last_image_ns = now, stamp_ns
+            m = deserialize_message(payload, Image)
+            if (m.width, m.height, m.header.frame_id) != (self.info.width, self.info.height,
+                                                         self.info.header.frame_id):
+                return
+            rotation = quat_rot(t.rotation)
+            rotate = rotation[2, 1] > 0.
+            img = image_bgr(m.data, m.height, m.width, m.step, m.encoding, rotate)
+            if img is None:
+                return
             t0 = time.monotonic()
-            blob, s, px, py = letterbox(np.ascontiguousarray(img), self.size)
-            boxes = decode_yolo(self.det(blob), self.conf, 0.5, s, (px, py))
+            backend = self.det.backend
+            boxes = detect_people(self.det, img)
+            if self.det.backend != backend:
+                self.get_logger().warn(f"people: switched from {backend} to {self.det.backend}")
             ms = (time.monotonic() - t0) * 1000
             k = self.info.k
             fx, fy, cx, cy = k[0], k[4], k[2], k[5]
-            R = quat_rot(t.transform.rotation)
-            W, H = m.width, m.height
+            if fx <= 0 or fy <= 0:
+                return
+            width = m.width
             people, ring_pts = [], []
-            for x0, y0, x1, y1, sc in boxes:
+            confirmed = PoseArray(header=Header(stamp=m.header.stamp, frame_id=self.odom))
+            if len(boxes):
+                r = np.asarray(scan.ranges)
+                ok = np.isfinite(r) & (r >= scan.range_min) & (r <= scan.range_max) & (r > 0.)
+                a = scan.angle_min + np.flatnonzero(ok) * scan.angle_increment
+                xy = np.c_[r[ok] * np.cos(a), r[ok] * np.sin(a)]
+                world = transform_xy(xy, (laser.translation.x, laser.translation.y, laser_axes(laser.rotation)[0]))
+                base_xy = (b.translation.x, b.translation.y)
+                base_yaw = laser_axes(b.rotation)[0]
+                camera_xy = np.array([t.translation.x, t.translation.y])
+                scan_xy = transform_xy(world - base_xy, (0., 0., -base_yaw)) - camera_xy
+            for x0, _, x1, _, sc in boxes:
                 u = (x0 + x1) / 2
-                if self.flip:   # back to the raw image the intrinsics and TF describe
-                    u, x0, x1 = W - 1 - u, W - 1 - x1, W - 1 - x0
-                b = pixel_bearing(u, cy, fx, fy, cx, cy, R)
-                half = abs(pixel_bearing(x1, cy, fx, fy, cx, cy, R) -
-                           pixel_bearing(x0, cy, fx, fy, cx, cy, R)) / 2
-                r = range_in_sector(self.scan_xy, b, max(half, math.radians(2)))
+                if rotate:   # back to the raw image the intrinsics and TF describe
+                    u, x0, x1 = width - 1 - u, width - 1 - x1, width - 1 - x0
+                bearing = pixel_bearing(u, cy, fx, fy, cx, cy, rotation)
+                half = abs(math.remainder(pixel_bearing(x1, cy, fx, fy, cx, cy, rotation) -
+                                          pixel_bearing(x0, cy, fx, fy, cx, cy, rotation), math.tau)) / 2
+                r = range_in_sector(scan_xy, bearing, max(half, math.radians(2)))
                 if r is None:
                     continue
-                x, y = r * math.cos(b), r * math.sin(b)
+                x, y = camera_xy + r * np.array([math.cos(bearing), math.sin(bearing)])
                 people.append({"x": round(x, 2), "y": round(y, 2), "conf": round(float(sc), 2)})
                 ring_pts.append(ring(x, y, self.mark_radius))
+                world_x, world_y = transform_xy(np.array([[x, y]]), (*base_xy, base_yaw))[0]
+                pose = Pose()
+                pose.position.x, pose.position.y, pose.orientation.w = float(world_x), float(world_y), 1.
+                confirmed.poses.append(pose)
             self.pub.publish(String(data=json.dumps({"people": people, "backend": self.det.backend,
                                                      "ms": round(ms, 1)})))
             hdr = Header(stamp=m.header.stamp, frame_id=self.base)
             pts = np.vstack(ring_pts) if ring_pts else np.zeros((0, 2))
             xyz = np.c_[pts, np.full(len(pts), 0.3)].astype(np.float32)
             self.pub_pts.publish(point_cloud2.create_cloud_xyz32(hdr, xyz.tolist()))
+            if confirmed.poses:
+                self.confirmed.publish(confirmed)
+
+        def destroy_node(self):
+            if self.det is not None:
+                self.det.close()
+            return super().destroy_node()
+
+    return People()
+
+
+def main():
+    import rclpy
+    from rclpy.executors import ExternalShutdownException
 
     rclpy.init()
-    node = People()
+    node = create_people_node()
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

@@ -1,6 +1,6 @@
 import numpy as np
 
-from rover_autonomy.frontier import choose, find_frontiers, frontier_mask
+from rover_autonomy.frontier import choose, connected_free, find_frontiers, frontier_mask, interior_viewpoints
 
 
 def room_grid():
@@ -28,6 +28,16 @@ def test_one_cluster_goal_on_the_border_and_clear_of_walls():
     assert f.length > 8.0
 
 
+def test_exploration_stages_inside_known_free_floor():
+    grid = room_grid()
+    pose = (1.0, 5.0)
+    connected = connected_free(grid, .1, (0, 0), pose)
+    viewpoints = interior_viewpoints(grid, .1, .36)
+    frontiers = find_frontiers(grid, .1, (0, 0), pose, reachable=connected, viewpoints=viewpoints)
+    assert len(frontiers) == 1 and 4.4 < frontiers[0].x < 4.6
+    assert 4.0 < frontiers[0].y < 6.0
+
+
 def test_blacklist_and_minimum_length():
     g = room_grid()
     assert find_frontiers(g, 0.1, (0, 0), (1, 5), blacklist=[(4.95, 5.0)], blacklist_radius=1.0) == []
@@ -44,3 +54,17 @@ def test_choose_prefers_near_large_and_keeps_previous():
     assert choose(fs, gain=0.0) == near
     far = max(fs, key=lambda f: f.distance)
     assert choose(fs, gain=0.0, previous=(far.x, far.y), hysteresis=10.0) == far
+
+
+def test_exploration_ignores_unknown_separated_islands():
+    g = np.full((24, 46), -1, dtype=np.int8)
+    g[3:21, 2:15] = 0
+    g[3:21, 27:44] = 0
+    connected = connected_free(g, .1, (0, 0), (.8, .8))
+    assert connected.sum() == 18 * 13
+    frontiers = find_frontiers(g, .1, (0, 0), (.8, .8), reachable=connected)
+    assert frontiers and all(f.x < 1.5 for f in frontiers)
+    # Open a known passage and the second island becomes a valid direction.
+    g[10, 14:28] = 0
+    connected = connected_free(g, .1, (0, 0), (.8, .8))
+    assert connected[8, 32]

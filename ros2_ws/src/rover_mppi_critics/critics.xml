@@ -3,5 +3,8 @@
     <class type="mppi::critics::SwerveSteerCritic" base_class_type="mppi::critics::CriticFunction">
       <description>Penalises steering-angle changes of swerve wheels along each sampled trajectory.</description>
     </class>
+    <class type="mppi::critics::PeopleCritic" base_class_type="mppi::critics::CriticFunction">
+      <description>Scores Omni rollouts against time-aligned moving-person estimates.</description>
+    </class>
   </library>
 </class_libraries>

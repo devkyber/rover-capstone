@@ -11,6 +11,7 @@ clockwise seen from above: angles grow clockwise. Distance 0 means no return.
 Checked on the rover's unit 2026-12-09: 599/599 packets passed the CRC,
 3575 deg/s (9.9 rev/s), 12 points every ~1.8 deg (~2180 points per turn).
 """
+from array import array
 from dataclasses import dataclass
 import math
 import struct
@@ -98,11 +99,14 @@ class ScanAssembler:
     0 deg mark, plus angle_offset (rad). Each bin keeps its nearest return.
     """
 
-    def __init__(self, resolution_deg=0.2, angle_offset=0.0, range_min=0.05, range_max=25.0):
+    def __init__(self, resolution_deg=0.2, angle_offset=0.0, range_min=0.05, range_max=25.0,
+                 *, capture_bearings=True):
         self.n = int(round(360.0 / resolution_deg))
         self.res = 2 * math.pi / self.n
         self.offset = angle_offset
         self.range_min, self.range_max = range_min, range_max
+        self.capture_bearings = capture_bearings
+        self.completed_bearings = None
         self._clear()
         self._last_angle = None
         self.speed_dps = 0.0
@@ -110,7 +114,22 @@ class ScanAssembler:
     def _clear(self):
         self.ranges = [math.inf] * self.n
         self.intensities = [0.0] * self.n
+        self.bearings = array("f", [math.nan]) * self.n if self.capture_bearings else None
         self.points = 0
+        self.first_angle = None
+        self.max_gap = 0.0
+
+    # A revolution is published only when its sampled angles are continuous.
+    # Serial loss under CPU load produced a 258-of-1800-beam first turn that
+    # seeded SLAM with a front-only map (vehicle 2026-12-11 23:44). The normal
+    # packet span is ~1.8 deg; 15 deg rejects missing packets with margin.
+    MAX_GAP_DEG = 15.0
+
+    def complete(self):
+        if self.first_angle is None or self._last_angle is None:
+            return False
+        wrap_gap = (self.first_angle + 360.0) - self._last_angle
+        return max(self.max_gap, wrap_gap, self.first_angle) <= self.MAX_GAP_DEG
 
     def add(self, pkt):
         """Returns (ranges, intensities, speed_dps) when a turn completes, else None."""
@@ -118,9 +137,16 @@ class ScanAssembler:
         self.speed_dps = pkt.speed_dps
         for a, r, it in zip(pkt.angles_deg, pkt.ranges_m, pkt.intensities):
             if self._last_angle is not None and a < self._last_angle - 180.0:
-                if self.points:
+                if self.points and self.complete():
                     done = (self.ranges, self.intensities, self.speed_dps)
+                    self.completed_bearings = self.bearings
+                else:
+                    self.dropped = getattr(self, "dropped", 0) + 1
                 self._clear()
+            elif self._last_angle is not None and self.first_angle is not None:
+                self.max_gap = max(self.max_gap, a - self._last_angle)
+            if self.first_angle is None:
+                self.first_angle = a
             self._last_angle = a
             self.points += 1
             if not (self.range_min <= r <= self.range_max):
@@ -130,4 +156,6 @@ class ScanAssembler:
             if r < self.ranges[k]:
                 self.ranges[k] = r
                 self.intensities[k] = it
+                if self.bearings is not None:
+                    self.bearings[k] = ccw
         return done

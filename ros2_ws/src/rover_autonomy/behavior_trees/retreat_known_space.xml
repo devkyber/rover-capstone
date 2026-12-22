@@ -1,0 +1,16 @@
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <LiveGoalBounds goal="{goal}" grid="{goal_grid}">
+    <PipelineSequence name="RetreatThroughKnownSpace">
+      <RateController hz="1.0">
+        <RememberGoal goal="{goal}" path_goal="{path_goal}">
+          <ComputePathToPose goal="{goal}" path="{path}" planner_id="KnownSpace"/>
+        </RememberGoal>
+      </RateController>
+      <GoalPathValid name="FollowOnlyCurrentGoalPath" goal="{goal}" path_goal="{path_goal}" path="{path}" grid="{goal_grid}">
+        <FollowPath path="{path}" controller_id="FollowPath"/>
+      </GoalPathValid>
+    </PipelineSequence>
+    </LiveGoalBounds>
+  </BehaviorTree>
+</root>

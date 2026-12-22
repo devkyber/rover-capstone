@@ -25,6 +25,7 @@ setup(
         "pico_battery = rover_drive.pico_battery:main",
         "video_link = rover_drive.video_link:main",
         "run_recorder = rover_drive.run_recorder:main",
-            "clip_recorder = rover_drive.clip_recorder:main",
+        "clip_recorder = rover_drive.clip_recorder:main",
+        "mark_event = rover_drive.mark_event:main",
     ]},
 )

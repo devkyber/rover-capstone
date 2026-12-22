@@ -1,0 +1,46 @@
+clip,group,appearance,visual_evidence
+151956_escape,S01,transition,Spot lies left of the tile joint near the entrance and the nearest colour exposure is 247 ms earlier.
+151956_escape,S02,unverified_lip,Lip projects on reflective tile beside the walking person's path. No visible lower landing.
+151956_escape,S03,unverified_lip,Lip falls on the foreground tile with the person's shoes and the sign farther back.
+151956_escape,S04,unverified_lip,Lip projects on the foreground floor below the approaching person. No corroborating visible edge.
+151956_escape,S05,unverified_lip,Lip projects onto reflective tile near a seam. Height across the seam is unsurveyed.
+151956_escape,S06,transition,The red return sits at the stone-to-wood transition. The recorded view cannot resolve sill height.
+151956_escape,S07,unregistered,One occupied voxel contributes a stop. No originating native point could be localized to its swept cell.
+151956_escape,S08,transition,The return straddles contrasting floor materials. A low sill and a flat seam are indistinguishable here.
+151956_escape,S09,mixed,The cluster switches from a lip near a reflective boundary to an elevated return on wood. Height is unresolved.
+151956_escape,S10,visible_floor,Low red spot projects onto wood grain clear of the glass partition base.
+151956_escape,S11,visible_floor,Foreground patches move across continuous wood left of centre. Chair legs lie beyond them.
+151956_escape,S12,visible_floor,Left and right red points lie on the wooden walkway. The glass base remains behind them.
+151956_escape,S13,visible_floor,Red points march across continuous wood boards. A dark panel near the lower right does not coincide with them.
+151956_escape,S14,visible_floor,Right-side return lies over visibly continuous wood below the partition.
+151956_escape,S15,visible_floor,The sparse right-hand returns lie on wood near the glass side of the walkway.
+151956_escape,S16,visible_floor,Red spots lie on a board in the central floor with a 20 ms colour offset.
+151956_escape,S17,visible_floor,Red patches land on wood grain left of the centreline.
+151956_escape,S18,visible_floor,Two sparse floor returns lie well in front of the furniture.
+151956_escape,S19,visible_floor,Right edge of the marked sweep lands on continuous wood near the partition.
+151956_escape,S20,visible_floor,Small patch on the board surface below the glass base with a 4 ms colour offset.
+151956_escape,S21,moving_occlusion,A transient slotted object crosses the near field. Some points project through a gap or onto background. Its motion and clearance are unknown.
+151956_escape,S22,visible_floor,Marks fall on the central wood boards. Large white chair feet remain to the left and farther away.
+151956_escape,S23,visible_floor,Left-hand foreground patches land on wood between the lens and the furniture.
+151956_escape,S24,visible_floor,The right-side mark lies on a board before the glass partition.
+151956_escape,S25,visible_floor,Right-side patch lies on wood. The only RGB exposure is nearly 0.3 s later.
+151956_escape,S26,visible_floor,Several left-side returns shift across uninterrupted grain below the distant chair and partition supports.
+151956_escape,S27,visible_floor,Return cluster lies on the foreground left boards below the chair legs.
+151956_escape,C01,unseen_sweep,Strong yaw with almost no translation turns the path away from the forward patch.
+151956_escape,C02,visible_floor,Foreground tile looks open; nearest RGB exposure precedes depth by 304 ms.
+151956_escape,C03,visible_floor,Person and shoes are beyond the near swept strip. The marked foreground surface looks continuous.
+151956_escape,C04,transition,Near path crosses the polished entrance area. The raised height of its seam cannot be determined.
+151956_escape,C05,visible_floor,Forward path follows the wood floor with glass and chairs off the near surface.
+151956_escape,C06,visible_floor,Near path follows continuous boards with furniture in the background.
+151956_escape,C07,visible_floor,Forward surface is visibly open between the chairs and the glass.
+151956_escape,C08,visible_floor,Continuous wood occupies the near path. The white chair is beside it.
+151956_escape,C09,visible_floor,Polished tile is visible in the camera strip. A trouser leg at the left boundary lies outside the strip.
+151956_escape,C10,visible_floor,Walking person is farther back on the right. The near strip contains continuous polished tile.
+151956_escape,C11,visible_floor,Wood is visible in the forward strip. The near metal transition is below the strip in the picture.
+151956_escape,C12,visible_floor,The arc traverses wood grain in front of the chair and glass partition.
+151956_escape,C13,visible_floor,The path follows the clear-looking wood foreground with seated people farther to the left.
+152110_escape,C01,unseen_sweep,Reverse command. The camera faces the hallway ahead.
+152110_escape,C02,unseen_sweep,Reverse command. A moving shoe crosses in front of the camera; its relationship to the rear path cannot be assessed.
+152110_escape,C03,unseen_sweep,Reverse command. The forward-looking camera cannot inspect the rear path.
+152110_escape,C04,unseen_sweep,Reverse command. The forward-looking camera cannot inspect the rear path.
+151956_escape,N077,transition,Newly stopped depth exposure 77 at 15:19:42.867 KST. Fifteen retained native samples lie along the polished stone-to-wood transition. RGB is 114 ms later and step height was never measured.

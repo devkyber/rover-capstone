@@ -1,8 +1,8 @@
-// MAP · AUTONOMY panel: SLAM occupancy grid, Nav2 path, mission controls.
+// MAP · AUTONOMY panel: occupancy grid, planned path, mission controls.
 //
 // Data (station_autonomy.py on the rover):
 //   {type:'map'}    grid codes 0 unknown, 1 free, 2 occupied, 3 uncertain (base64)
-//   {type:'plan'}   Nav2 global path, map frame
+//   {type:'plan'}   planned path, map frame
 //   {type:'world'}  simulation only: true walls in the start frame
 //   telemetry.nav   pose in the map, mission summary, simulation truth
 // Map frame: x right, y up on screen (top view), metres. The map starts at
@@ -15,6 +15,22 @@ import { $, colors, fitCanvas, niceStep } from './util.js';
 
 const FOOT = [0.21, 0.26];          // half length, half width (nav2.yaml footprint)
 
+function missionDetail(m) {
+  const parts = [];
+  if (m.estop) parts.push('E-STOP');
+  if (m.detail) parts.push(m.detail);
+  // A terminal pilot state can overwrite the reason retained by the mission.
+  if (m.pilot_reason && m.pilot_reason !== m.detail &&
+      (!m.detail || ['EXPLORE', 'GOTO', 'RETURN', 'PATROL'].includes(m.state))) {
+    parts.push(m.pilot_reason);
+  }
+  if (m.drive_ready != null) parts.push(m.drive_ready ? 'Drive ready' : 'Drive unavailable');
+  if (m.nav_ready != null) parts.push(m.nav_ready ? 'Nav ready' : 'Nav waiting · Check scan and odometry');
+  if (!m.nav_ready && Number.isFinite(m.scan_age_s)) parts.push(`Scan age ${m.scan_age_s.toFixed(2)} s`);
+  if (m.depth_movers > 0) parts.push(`Depth tracks ${m.depth_movers}`);
+  return parts.join(' · ') || 'Waiting for mission status';
+}
+
 export class MapPanel {
   constructor({ send, canControl, isLive }) {
     this.send = send;
@@ -25,6 +41,7 @@ export class MapPanel {
     this.plan = [];
     this.world = null;
     this.nav = null;
+    this.explorePendingUntil = 0;
     this.mode = 'goto';             // 'goto' | 'patrol'
     this.patrol = [];
     this.view = null;               // {cx, cy, s} when the operator zoomed/panned
@@ -53,6 +70,7 @@ export class MapPanel {
     const prev = this.nav || {};
     this.nav = { ...nav, mission: 'mission' in nav ? nav.mission : prev.mission,
                  sim: 'sim' in nav ? nav.sim : prev.sim };
+    if (this.nav.mission?.state === 'EXPLORE') this.explorePendingUntil = 0;
     this._show(true);
     const p = nav.pose;
     if (p) {
@@ -67,6 +85,7 @@ export class MapPanel {
   }
 
   reset() {
+    this.explorePendingUntil = 0;
     this.grid = null; this.plan = []; this.world = null; this.nav = null; this.trail = []; this.patrol = [];
     this.view = null; this._lastView = null; this.targetNoteUntil = 0; this._hover = null;
     this._setMode('goto');
@@ -260,8 +279,9 @@ export class MapPanel {
     chip.className = 'chip ' + ({ EXPLORE: 'info', GOTO: 'info', PATROL: 'info', RETURN: 'info', DONE: 'good',
       PAUSED: 'warn', FAILED: 'bad', 'NO LINK': 'bad' }[state] || 'idle');
     setText('mission-detail', !live ? 'Waiting for live rover telemetry'
-      : m ? (m.nav_ready ? m.detail : 'Nav2 starting…') : 'Mission manager not running');
-    for (const id of ['m-explore', 'm-home', 'm-pause', 'm-cancel']) $(id).disabled = !can;
+      : m ? missionDetail(m) : 'Mission manager not running');
+    $('m-explore').disabled = !can || this._exploring();
+    for (const id of ['m-home', 'm-pause', 'm-cancel']) $(id).disabled = !can;
     for (const id of ['m-goto', 'm-patrol']) $(id).disabled = !can || !this.grid;
     $('m-patrol-start').disabled = !can || !this.grid || this.patrol.length === 0;
     setText('map-note', !live ? (this.grid ? 'Last received map' : '') : !this.canControl ? 'Monitor view'
@@ -271,9 +291,19 @@ export class MapPanel {
   }
 
   // ── input ────────────────────────────────────────────────────────
+  _exploring() {
+    return this.nav?.mission?.state === 'EXPLORE' || performance.now() < this.explorePendingUntil;
+  }
+
   _mission(action, extra = {}) {
-    if (!this.canControl || !this.isLive()) return false;
-    return this.send({ type: 'mission', action, ...extra });
+    if (!this.canControl || !this.isLive() || (action === 'explore' && this._exploring())) return false;
+    const sent = this.send({ type: 'mission', action, ...extra });
+    if (sent && action === 'explore') {
+      // Cover double clicks before the next 4 Hz mission summary arrives.
+      this.explorePendingUntil = performance.now() + 750;
+      this.refreshControls();
+    }
+    return sent;
   }
 
   _setMode(mode) {

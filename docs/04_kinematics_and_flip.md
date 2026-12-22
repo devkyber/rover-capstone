@@ -1,7 +1,11 @@
 # Kinematics and flip
 
-Code: `ros2_ws/src/rover_core/rover_core/swerve.py` and `flip.py`.
-Tests: `ros2_ws/src/rover_core/test/`.
+The [Layer 0 command implementation](../ros2_ws/src/rover_drive/cpp/swerve.cpp)
+ports the command equations from the
+[Python swerve reference](../ros2_ws/src/rover_core/rover_core/swerve.py).
+The estimator uses the odometry equations. The
+[drive equivalence test](../ros2_ws/src/rover_drive/test/check_drive_equivalence.py)
+compares raw goals and drive telemetry against the Python node.
 
 ## Frames
 
@@ -32,6 +36,10 @@ before the mapping switches; rotation faster than 120 °/s holds the old
 mapping. These numbers are in `FlipConfig` and are starting values to tune
 on the vehicle.
 
+At startup or re-alignment, the still-window gravity fit selects the face
+by its vertical sign, including on a slope outside the classifier's settled
+band. That selection has its own source stamp even while state is TRANSITION.
+
 **The flip state never stops the wheels.** It only selects frames and signs.
 
 What actually turns the chassis over is worked out in
@@ -41,6 +49,45 @@ inverted when it drives off a drop of about 0.3 m or more.
 On a side or a steep slope the wheels keep driving with the last mapping, so
 the rover can push itself over or climb out. In autonomous mode, Layer 4 may
 choose a recovery manoeuvre while on a side; manual driving always works.
+Drive selects the newest delivered confirmation from the estimator or operator
+by source time, with operator priority for equal timestamps. The
+[`FlipState` contract](../ros2_ws/src/rover_interfaces/msg/FlipState.msg) retains
+the last face decision's time through ON_SIDE, TRANSITION and report dropouts.
+Thus settlement between reports still changes the mapping. A restarted
+estimator's unconfirmed default cannot replace it. Operator clicks use stamped
+[`FaceCorrection`](../ros2_ws/src/rover_interfaces/msg/FaceCorrection.msg), so
+late latched delivery cannot undo newer evidence. Before any confirmation,
+Layer 0 uses the upright mapping. Simultaneous loss of drive and all face
+evidence cannot recover the physical face until a confirmation arrives. All
+sources use the rover host's steady clock and boot epoch, independently of
+ROS time. Alignment selects and stamps a face even when a slope remains in
+TRANSITION. A ROS clock rewind restarts estimator alignment while retaining
+the face evidence; the source clock continues forward. Missing stamps and
+other-boot messages cannot replace a selected face.
+
+Station ping/pong maps browser `performance.now()` to the rover steady clock;
+the click is stamped before WebSocket transmission. Receipt and DDS replay
+  do not refresh it. Clock samples up to 200 ms use the midpoint, with up to
+  100 ms error from asymmetric delay. Slower samples below the link watchdog
+  timeout use the conservative end of the interval: evidence can be as old
+  as one round trip, but cannot be dated in the future. Events within that
+  uncertainty can be ordered incorrectly. A click without a recent usable
+  sample remains pending until synchronization. The Station retries the same
+  timestamped correction until drive telemetry acknowledges its timestamp,
+  boot epoch and requested face. INVERTED displays PENDING or ACKNOWLEDGED;
+  the ON/OFF value remains the actual reported mapping, which newer IMU
+  evidence can replace. Reconnects retain the pending correction; explicit
+  disconnect, another rover address or a changed boot epoch display cancellation
+  and require another click. Drive commands continue independently.
+  This is a software ordering regression
+check, not vehicle motion qualification.
+None of these states gates or limits wheel commands.
+
+The central LiDAR is close to the floor when the chassis is inverted, where
+the floor, wheels or terrain can
+obscure useful returns. Autonomy uses the
+[post-landing localization check](05_estimation.md#inverted-scan-health)
+to choose between continuing and [retracing the driven route](06_autonomy.md#retrace-home).
 
 ## Sign table
 
@@ -130,8 +177,10 @@ line on any module. It reports the cause in `/rover/drive_status` under
 `steering_blocked`. At startup, steering moves toward straight ahead while
 the propulsion motor torque is off. The drive enables propulsion after all
 four steering servos settle. Startup targets straight ahead from the measured
-position, including positions outside the driving limits. A timeout releases steering
-torque and requires an explicit retry. Station displays `STEERING ALIGNING`
+position, including positions outside the driving limits. A timeout releases
+steering torque. After the automatic retry budget in the
+[drive controller](../ros2_ws/src/rover_drive/cpp/drive.cpp) is exhausted, an
+operator E-STOP release resets it. Station displays `STEERING ALIGNING`
 while centering and `STEERING LIMIT` if alignment fails. During driving the
 encoder feeds steering alignment and odometry. The controller continues to
 generate wheel-speed and bounded steering goals when the encoder reads
@@ -145,6 +194,9 @@ retry is active. Three consecutive failed cycles, or failure to send zero
 wheel speed, trigger torque release and reconnection. Station reports
 `MOTOR BUS FAULT` until the drive comes back up. The drive then requires a
 fresh command. E-STOP skips the retry if a bus error occurs.
+The native Linux adapter waits for data from the U2D2 and uses the same
+Protocol 2.0 sync read and sync writes as the reference.
+[ROBOTIS packet format](https://emanual.robotis.com/docs/en/dxl/protocol2/)
 
 The servo diagnostics disable their raw steering sweeps in the Ø200 profile.
 Use a pure rotation, a stop, then straight motion to approach a diagonal

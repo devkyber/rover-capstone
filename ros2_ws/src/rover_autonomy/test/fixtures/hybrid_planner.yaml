@@ -1,0 +1,11 @@
+# Override only the planner plugin. The BT still selects GridBased, and both
+# planners use the same goal tolerance, footprint, costmap and planning budget.
+planner_server:
+  ros__parameters:
+    GridBased:
+      plugin: "nav2_smac_planner/SmacPlannerHybrid"
+      motion_model_for_search: "DUBIN"   # forward arcs shared by RPP and MPPI
+      minimum_turning_radius: 0.645      # m, Ø200 limited-steering profile
+      angle_quantization_bins: 72
+      smooth_path: false                # keep the curvature-bounded primitives
+      cache_obstacle_heuristic: false   # a person can cross between replans

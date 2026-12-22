@@ -7,33 +7,40 @@ depth_obstacles:
     info_topic: /camera/camera/depth/camera_info
     depth_scale: 0.001             # m per count, RealSense default
     process_hz: 10.0
+    self_module_radius: 0.04      # m, steering module occlusion model
+    self_steering_max_age_s: 0.25 # feedback freshness before held-lag handling
     parent_frame: chassis_link
     frame_id: camera_link
-    # Ø200 field measurement, 2026-12-10. The lens centre is 105 mm above
-    # the floor with a nominal 100 mm chassis origin and level pitch.
-    mount_xyz: [0.21, 0.0, 0.005]  # m in chassis_link, x PLACEHOLDER
-    mount_rpy_deg: [180.0, 0.0, 0.0] # upside-down mounting, level pitch
-    decimation: 4                  # 640x480 -> 160x120 points
-    min_range: 0.4                 # m
-    max_range: 4.0                 # m
-    base_height: 0.05              # m, base_link above floor: axle height with the 100 mm wheel (0.10 with 200 mm)
-    obstacle_min: 0.02             # m (and at least noise_k sigma at that range)
-    obstacle_max: 0.25             # m: rover height + margin (taller is in the LiDAR layer), PLACEHOLDER
-    drop_min: 0.06                 # m: 0.04 put the threshold at ~3.7 sigma at 2 m and marked phantom drops on open floor (go-and-return 5/10, explore unfinished on source dc2a51a4247d)
-    floor_band: 0.02               # m
-    floor_clear_range: 1.2         # m: farther floor may lie behind a low box; it must not clear it
-    noise_coeff: 0.0027            # 1/m: D455 640x480 stereo sigma = 0.0027 r^2 (0.08 px / (390 px * 0.095 m) ~ 0.1 px)
+    # Physical optical mount, independent of the IMU and wheel radius. The
+    # 2026-12-12 RANSAC calibration used the measured axle-to-floor height.
+    mount_xyz: [0.21, 0.0, 0.004]  # m in chassis_link; x PLACEHOLDER
+    # Rz(yaw) Ry(pitch) Rx(roll); positive pitch aims the lens downward.
+    # Change only to match a physical remount. The simulator reads this same pose.
+    mount_rpy_deg: [180.0, -0.9, 0.0]  # pitch from RANSAC floor fit on the vehicle 2026-12-12; the 0 deg value marked the floor ahead as obstacle
+    decimation: 4                  # analysis stride, preserves the native depth image
+    min_range: 0.4                 # optical min-Z in metres; verify with each profile
+    max_range: 4.0
+    base_height: 0.10              # m at the axle for standalone use; integrated launch supplies wheel radius
+    climbable_height: 0.025        # m; Isaac sweep 2026-12-11: 30 mm climbs at 0.16 m/s but not at 0.08 m/s on low grip. Verify on boards.
+    grade_limit_deg: 14.0          # Isaac sweep 2026-12-11: 18 deg climbs on both grips, 30 deg slides on low grip
+    # Graded cost (Nav2 terrain_caution layer) on crossable ground: above these
+    # the cell costs more than flat floor but stays drivable. 0 disables one.
+    caution_step_height: 0.012     # m between neighbouring 5 cm cells
+    caution_grade_deg: 6.0
+    caution_roughness: 0.008       # m rms about the local plane on 55 cm windows
+    obstacle_max: 0.25             # m above local ground; body and sensor envelope + margin
+    floor_band: 0.004              # m; near-field height tolerance, also used for plane consensus
+    plane_max_tilt_deg: 2.0        # max refinement from capture-time IMU + calibrated axle reference
+    plane_height_tolerance: 0.006  # m at the optical origin's xy, rejects elevated parallel surfaces
+    drop_min: 0.06                 # m below extrapolated ground, may also be a specular return
+    mark_drops: true               # upper floor, observed lip, recessed face and lower support
+    drop_confirm_frames: 3         # recent native captures agreeing on that lip in odometry
+    floor_clear_range: 1.2         # only contiguous observed native floor can clear old marks
+    clear_bin_deg: 4.0
+    floor_check_length: 0.30       # m beyond the stereo blind zone checked across the swept front edge
+    noise_coeff: 0.0027            # optical depth sigma model, m per metre squared
     noise_k: 3.0
-    voxel: 0.05                    # m
-    mark_height: 0.10              # m
-    expect_floor_range: 0.0        # m: floor closer than this must be seen, else it is a drop (0 disables).
-                                   # Off on the vehicle (2026-12-09): with the lens 5 cm up, the shiny wood floor
-                                   # 0.4-1.2 m ahead is seen at 2-7 deg and mostly returns no depth (140 false drops)
-    missing_min_pixels: 3          # per 5 cm cell (scattered depth holes are ignored)
-    mark_drops: false              # shiny lab floor: mirror images read below the floor and were marked as
-                                   # drops 0.4-1.1 m ahead of the parked rover (2026-12-10). No drop detection
-                                   # on the vehicle until a floor that returns depth is tested.
-    clear_bin_deg: 2.0             # view clearing up to the nearest low return per bin (depth_filter.view_clear)
-    clear_max_range: 3.0           # m
-    persist_frames: 3              # an obstacle cell must be seen in persist_need of the last persist_frames
-    persist_need: 2
+    voxel: 0.05
+    mark_height: 0.10              # published costmap points' synthetic z in base_link (m)
+    low_mark_margin: 0.02          # measured tops must be this far below the capture-time laser plane
+    obstacle_confirm_frames: 3     # same native surface at compatible odom XYZ in consecutive exposures

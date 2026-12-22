@@ -1,3 +1,6 @@
-# Simulation-only envelope around the 200 mm tyre sweep. Replace with measured CAD geometry.
+# Measured from modeling.zip, Newmodel.SLDASM and wheel_l_4.STEP. The sweep
+# combines the CAD tyre dimensions and the four mounted pivots in rover.yaml.
 wheel_radius: 0.100  # m, nominal Ø200 tyre; the simulation places the axle at this height
-footprint_half: [0.302, 0.283]  # m, chassis-frame half length and half width before Nav2 padding
+footprint_half: [0.302, 0.283]  # m, swept half length and half width
+body_half: [0.155, 0.133]       # m, chassis and cover in plan view
+body_vertical: [-0.0426, 0.0364] # m, bottom/top relative to axle height

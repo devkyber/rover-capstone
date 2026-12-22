@@ -1,10 +1,10 @@
-// Display only: telemetry recording, IMU CSV, and Jumper raw capture are separate.
+// Display only: telemetry recording, IMU CSV, and Scout recording status.
 export function recordingDisplay(telemetry, live) {
   const t = telemetry || {};
   const recording = t.recording;
   const imu = t.log ? `recording ${t.log.file} (${t.log.rows} rows)`
     : t.logging_requested ? 'waiting for IMU' : 'stopped';
-  const separate = 'Jumper raw capture is separate; see SCOUT. STOP LOG does not stop raw capture.';
+  const separate = 'This rover recorder does not include V22 Scout data.';
   const canStop = !!(live && (recording?.active || t.logging_requested || t.log));
   if (!recording || typeof recording !== 'object' || Array.isArray(recording)) {
     return {
@@ -32,7 +32,7 @@ export function recordingDisplay(telemetry, live) {
     ? Object.entries(recording.paths).map(([key, value]) => `${key}: ${String(value)}`)
     : recording.paths ? [`Files: ${String(recording.paths)}`] : [];
   const title = [
-    `Rover + Jumper session: ${status}; ${recording.active ? 'active' : 'inactive'}.`,
+    `Rover session: ${status}; ${recording.active ? 'active' : 'inactive'}.`,
     `Session: ${session || 'unavailable'}`,
     `Run: ${recording.run_id || 'unavailable'}`,
     `Records: ${number(recording.accepted)} accepted; ${number(recording.queued)} queued; ${number(recording.written)} written; ${number(recording.flushed)} flushed; ${number(recording.fsynced)} fsynced.`,

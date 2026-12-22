@@ -3,6 +3,9 @@
 Read README.md, then docs/README.md for where each fact lives. Inspect the
 working tree before editing and preserve unrelated changes.
 
+- Read docs/08 "Core question and principles" first and follow them: move like a
+  person (no stop-and-wait), inverted driving is the baseline, one complete
+  package with no feature switches, and real recorded data decides.
 - One owner per fact. Vehicle constants live in the package that uses them
   (for example `EstimatorConfig` in `rover_estimation/estimator.py`); equations in the code and
   their explanation in docs/04 and docs/05; decisions and open questions in

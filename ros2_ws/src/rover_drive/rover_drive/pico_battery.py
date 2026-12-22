@@ -31,6 +31,8 @@ BUS_V_PER_COUNT = 1.25e-3
 SHUNT_V_PER_COUNT = 2.5e-6
 FLAG_NO_BATTERY = 2
 REPORT_TIMEOUT_S = 0.5
+SERIAL_CHUNK_BYTES = 4096
+MAX_REPORT_BYTES = 256
 
 
 def parse(line, shunt_ohm, cells):
@@ -51,6 +53,23 @@ def parse(line, shunt_ohm, cells):
                 "mah": round(mah, 1), "cell_v": round(v / cells, 3)}, age
 
 
+def read_report(port, partial, shunt_ohm, cells):
+    """Read available bytes together. Block for one byte when the port is idle."""
+    raw = port.read(min(port.in_waiting or 1, SERIAL_CHUNK_BYTES))
+    if not raw:
+        return partial, None
+    lines = (partial + raw).split(b"\n")
+    partial = lines.pop()
+    if len(partial) > MAX_REPORT_BYTES:
+        partial = b"!"  # reject the rest of an oversized line until its newline
+    for line in reversed(lines):
+        if len(line) <= MAX_REPORT_BYTES:
+            report = parse(line.decode("ascii", "replace"), shunt_ohm, cells)
+            if report is not None:
+                return partial, report
+    return partial, None
+
+
 class PicoBattery(Node):
     def __init__(self):
         super().__init__("pico_battery")
@@ -62,34 +81,33 @@ class PicoBattery(Node):
         self._report = None
         self._report_at = -1e9
         self._zero = False
-        self._running = True
+        self._stop_reader = threading.Event()
         self.pub = self.create_publisher(String, "/rover/battery", 10)
         self.create_subscription(Empty, "/rover/battery/zero", self._on_zero, 10)
         self.create_timer(0.1, self._publish)
-        threading.Thread(target=self._run, daemon=True).start()
+        self._reader = threading.Thread(target=self._run, daemon=True)
+        self._reader.start()
 
     def _on_zero(self, _):
         with self._lock:
             self._zero = True
 
     def _run(self):
-        while self._running:
+        while not self._stop_reader.is_set():
             try:
                 port = serial.Serial(self.port, 115200, timeout=0.2, write_timeout=0.5)
             except (serial.SerialException, OSError) as e:
                 self.get_logger().warn(f"cannot open {self.port}: {e}", throttle_duration_sec=30)
-                time.sleep(2.0)
+                self._stop_reader.wait(2.0)
                 continue
             self.get_logger().info(f"Pico on {self.port}")
+            partial = b""
             try:
-                while self._running:
-                    raw = port.readline()
-                    if raw:
-                        r = parse(raw.decode("ascii", "replace"), self.shunt_ohm, self.cells)
-                        if r:
-                            with self._lock:
-                                self._report, self._report_at = r, time.monotonic()
+                while not self._stop_reader.is_set():
+                    partial, report = read_report(port, partial, self.shunt_ohm, self.cells)
                     with self._lock:
+                        if report is not None:
+                            self._report, self._report_at = report, time.monotonic()
                         zero, self._zero = self._zero, False
                     if zero:
                         port.write(b"Z\n")
@@ -97,19 +115,23 @@ class PicoBattery(Node):
                 self.get_logger().warn("Pico connection lost, retrying")
             finally:
                 port.close()
-            time.sleep(2.0)
+            self._stop_reader.wait(2.0)
 
     def _publish(self):
         with self._lock:
             r, at = self._report, self._report_at
-        if r is None or time.monotonic() - at > REPORT_TIMEOUT_S:
+        elapsed = time.monotonic() - at
+        if r is None or elapsed > REPORT_TIMEOUT_S:
             out = {"status": "lost", "battery": None, "age_ms": None}
         else:
-            out = {"status": "ok", "battery": r[1], "age_ms": r[2]}
+            # INA reading age at receipt plus the time since: a cached line ages.
+            age = r[2] + 1000 * elapsed
+            out = {"status": "ok", "battery": r[1], "age_ms": age}
         self.pub.publish(String(data=json.dumps(out)))
 
     def destroy_node(self):
-        self._running = False
+        self._stop_reader.set()
+        self._reader.join(timeout=0.75)
         super().destroy_node()
 
 

@@ -18,7 +18,7 @@ if systemctl is-active --quiet rover-capstone.service; then
   echo "  sudo systemctl stop rover-capstone.service"
   exit 1
 fi
-ros2 launch rover_sim sim.launch.py world:="$WORLD" record:=false > "$OUT/jetson_load_$STAMP.launch.log" 2>&1 &
+ros2 launch "$HOME/rover-capstone/ros2_ws/src/rover_sim/test/fixtures/sim_fixture.launch.py" world:="$WORLD" record:=false > "$OUT/jetson_load_$STAMP.launch.log" 2>&1 &
 LAUNCH=$!
 sleep 25
 ros2 topic pub --once /rover/mission/command std_msgs/String '{data: "{\"action\": \"explore\"}"}' > /dev/null

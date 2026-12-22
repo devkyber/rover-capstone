@@ -4,7 +4,7 @@ Subscribes
   /cmd_vel/teleop   geometry_msgs/Twist   operator (wins while fresh)
   /cmd_vel/nav      geometry_msgs/Twist   collision-monitored autonomy, including recovery
   /rover/flip_state rover_interfaces/FlipState   from estimation, when running
-  /rover/manual_inverted std_msgs/Bool     operator override while no flip state
+  /rover/manual_inverted rover_interfaces/FaceCorrection  timestamped operator correction
 port: sim replaces the U2D2 with sim_bus.SimBus (software-in-the-loop).
 
 Publishes
@@ -12,6 +12,7 @@ Publishes
   /rover/drive_status std_msgs/String (JSON, 5 Hz) for the Station
 
   /rover/estop      std_msgs/Bool        true: zero speed, ignore commands until released
+  /rover/battery    std_msgs/String      Pico JSON; below critical_cell_v the autonomy source is ignored
 
 Both sources must refresh their command: autonomy within nav_timeout_s, the
 operator within teleop_timeout_s (the Station sends 20 Hz while an input is held),
@@ -30,11 +31,13 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool, String
 
 from rover_core.swerve import Twist2D
-from rover_interfaces.msg import FlipState, WheelState, WheelStates
+from rover_core.face_clock import clock_epoch
+from rover_interfaces.msg import FaceCorrection, FlipState, WheelState, WheelStates
 
 from .bus import (ADDR_GOAL_POSITION, ADDR_GOAL_VELOCITY, ADDR_HARDWARE_ERROR,
                   ADDR_OPERATING_MODE, ADDR_PROFILE_ACCEL, ADDR_PROFILE_VELOCITY,
                   MODE_EXTENDED_POSITION, MODE_VELOCITY, BusError, DxlBus)
+from .battery_guard import BatteryGuard, cell_voltage
 from .sim_bus import SimBus
 from .controller import POS_TO_RAD, VEL_TO_RADS, SteeringFeedbackError, SwerveDrive, WheelConfig
 
@@ -63,6 +66,8 @@ class DriveNode(Node):
         self.teleop_priority_s = p("teleop_priority_s", 1.0).value
         self.nav_timeout_s = p("nav_timeout_s", 0.35).value
         self.teleop_timeout_s = p("teleop_timeout_s", 0.5).value
+        self.battery = BatteryGuard(p("battery_critical_cell_v", 3.3).value, p("battery_critical_hold_s", 5.0).value,
+                                    p("battery_clear_cell_v", 3.5).value, p("battery_clear_s", 10.0).value)
         for name in ("nav_timeout_s", "teleop_timeout_s"):
             value = getattr(self, name)
             if not math.isfinite(value) or value <= 0:
@@ -77,7 +82,7 @@ class DriveNode(Node):
                 p(q + "steer_zero", 2048).value, p(q + "steer_limit_deg", 90.0).value,
                 p(q + "offset", 0.0).value, p(q + "steer_inward_limit_deg", 0.0).value))
         self.drive = SwerveDrive(wheels, p("wheel_radius", 0.100).value,
-                                 p("max_drive_raw", 135).value,
+                                 p("max_drive_raw", 70).value,
                                  steer_hold_speed=p("steer_hold_speed", 0.0).value,
                                  steer_deadband_deg=p("steer_deadband_deg", 0.0).value,
                                  steer_outward_only=p("steer_outward_only", False).value,
@@ -91,12 +96,15 @@ class DriveNode(Node):
         self.error = "starting"
         self.models = {}
         self.inverted = False
+        self._face_stamp_ns = None
+        self._face_clock_epoch = clock_epoch()
+        self._manual_face_ack = None
         self.flip_source = "manual"
         self.flip_state_name = "UPRIGHT"
-        self._flip_stamp = None
-        self._manual_inverted = False
         self._teleop_stamp = None
         self._source = ""
+        self._request_moving = False
+        self._last_wheel_write = None
         self._cmd_subs = []
         self._input_generation = 0
         self._present = {}
@@ -108,8 +116,9 @@ class DriveNode(Node):
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(FlipState, "/rover/flip_state", self._on_flip, 10)
-        self.create_subscription(Bool, "/rover/manual_inverted", self._on_manual, latched)
+        self.create_subscription(FaceCorrection, "/rover/manual_inverted", self._on_manual, latched)
         self.create_subscription(Bool, "/rover/estop", self._on_estop, latched)
+        self.create_subscription(String, "/rover/battery", self._on_battery, 10)
         self.pub_states = self.create_publisher(WheelStates, "/rover/wheel_states", 10)
         self.pub_status = self.create_publisher(String, "/rover/drive_status", 10)
 
@@ -153,22 +162,56 @@ class DriveNode(Node):
             self._teleop_stamp = now
         elif self._teleop_stamp is not None and now - self._teleop_stamp < self.teleop_priority_s:
             return
+        elif self.battery.critical:
+            # Only an autonomy command in force is dropped. Any other source
+            # keeps its name, so its watchdog (teleop timeout) still applies.
+            if self._source == "nav":
+                self.drive.clear_command()
+                self._source = "battery_critical"
+            return
         twist = self._twist(msg)
         if not all(map(math.isfinite, (twist.vx, twist.vy, twist.wz))):
             self.drive.clear_command()
             self._source = "invalid_command"
             return
         self.drive.command(twist, now)
+        self._request_moving = any((twist.vx, twist.vy, twist.wz))
         self._source = source
 
     def _on_flip(self, msg):
-        self._flip_stamp = time.monotonic()
-        self.inverted = bool(msg.inverted)
-        self.flip_source = "estimation"
+        # Evidence can be newer even when settlement fell between reports.
+        if (msg.face_confirmed and msg.face_clock_epoch == self._face_clock_epoch
+                and (self._face_stamp_ns is None or msg.face_stamp_ns > self._face_stamp_ns)):
+            self.inverted = bool(msg.inverted)
+            self._face_stamp_ns = msg.face_stamp_ns
+            self.flip_source = "estimation"
         self.flip_state_name = ["UPRIGHT", "INVERTED", "ON_SIDE", "TRANSITION"][min(msg.state, 3)]
 
     def _on_manual(self, msg):
-        self._manual_inverted = bool(msg.data)
+        if not msg.face_confirmed or msg.face_clock_epoch != self._face_clock_epoch:
+            return
+        stamp = msg.face_stamp_ns
+        if self._manual_face_ack is None or stamp >= int(self._manual_face_ack['face_stamp_ns']):
+            self._manual_face_ack = dict(face_stamp_ns=str(stamp),
+                face_clock_epoch=msg.face_clock_epoch, inverted=bool(msg.inverted))
+        if self._face_stamp_ns is not None and stamp < self._face_stamp_ns:
+            return
+        self.inverted = bool(msg.inverted)
+        self._face_stamp_ns = stamp
+        self.flip_source = "manual"
+        self.flip_state_name = "INVERTED" if self.inverted else "UPRIGHT"
+
+    def _on_battery(self, msg):
+        was = self.battery.critical
+        if self.battery.update(*cell_voltage(msg.data)) != was:
+            if self.battery.critical:
+                if self._source == "nav":
+                    self.drive.clear_command()
+                    self._source = "battery_critical"
+                self.get_logger().error(
+                    f"battery critical ({self.battery.cell_v:.2f} V per cell): autonomy stopped, teleop only")
+            else:
+                self.get_logger().info(f"battery cleared ({self.battery.cell_v:.2f} V per cell)")
 
     def _on_estop(self, msg):
         if self.drive.estop != msg.data:
@@ -321,11 +364,7 @@ class DriveNode(Node):
 
     # ── control cycle ─────────────────────────────────────────────────
     def _current_inverted(self):
-        if self._flip_stamp and time.monotonic() - self._flip_stamp < 1.0:
-            return self.inverted
-        self.flip_source = "manual"
-        self.flip_state_name = "INVERTED" if self._manual_inverted else "UPRIGHT"
-        return self._manual_inverted
+        return self.inverted
 
     def _cycle(self):
         if self._alignment_deadline is not None:
@@ -366,6 +405,13 @@ class DriveNode(Node):
         except (BusError, OSError) as e:
             self._handle_bus_error(e)
             return
+        # Only a successful, normal drive-cycle sync write has these setpoints.
+        # Retries, feedback and torque release must never refresh its timestamp.
+        self._last_wheel_write = {
+            "stamp_ns": self.get_clock().now().nanoseconds, "source": self._source,
+            "request_moving": self._source in ("nav", "teleop") and self._request_moving,
+            "moving": any(drive_goal.values()), "steering_blocked": bool(self.drive.steering_blocked),
+        }
         self._bus_failures = 0
         self._present = state
         self._publish_states(state, present_steer)
@@ -404,11 +450,14 @@ class DriveNode(Node):
         st = {
             "ready": self.ready, "error": self.error,
             "estop": self.drive.estop,
+            "battery_critical": self.battery.critical,
             "source": self._source, "last_bus_error": self.last_bus_error,
+            "wheel_write": self._last_wheel_write,
             "bus_failures": self._bus_failures,
             "cmd_age": None if math.isinf(self.drive.command_age()) else round(self.drive.command_age(), 2),
             "inverted": self._current_inverted(), "flip_source": self.flip_source,
             "flip_state": self.flip_state_name,
+            "manual_face_ack": self._manual_face_ack,
             "max_speed": round(self.drive.max_speed_mps(), 3),
             "wheel_radius": self.drive.radius,
             "steer_outward_only": self.drive.steer_outward_only,

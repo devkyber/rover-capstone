@@ -1,0 +1,16 @@
+/costmap/costmap:
+  ros__parameters:
+    global_frame: odom
+    robot_base_frame: base_link
+    rolling_window: true
+    track_unknown_space: true
+    width: 4
+    height: 4
+    update_frequency: 2.0
+    publish_frequency: 2.0
+    plugins: [esdf]
+    esdf:
+      plugin: "nvblox::nav2::NvbloxCostmapLayer"
+      nav2_costmap_global_frame: odom
+      nvblox_map_slice_topic: /nvblox_node/static_map_slice
+      convert_to_binary_costmap: true

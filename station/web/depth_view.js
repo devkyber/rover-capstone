@@ -2,6 +2,19 @@ import { RoverLink } from './link.js';
 import { clamp, fitCanvas } from './util.js';
 
 const STALE_MS = 1500;
+const TERRAIN_LABEL = {
+  clear: 'Floor observed', ramp: 'Ramp', steep_grade: 'Steep slope',
+  riser: 'Riser', obstacle: 'Obstacle', leg_like: 'Leg-like obstacle',
+  drop: 'Drop', unobserved_edge: 'Unobserved edge', unobserved: 'Floor unobserved',
+};
+
+function terrainText(terrain) {
+  const label = terrain && TERRAIN_LABEL[terrain.kind];
+  if (typeof label !== 'string') return '';
+  if (Number.isFinite(terrain.slope_deg)) return `${label} ${terrain.slope_deg}°`;
+  if (Number.isFinite(terrain.hazard_x)) return `${label} ${terrain.hazard_x.toFixed(2)} m ahead`;
+  return label;
+}
 
 export class DepthView {
   constructor(canvas, status) {
@@ -56,6 +69,7 @@ export class DepthView {
     catch { return; }
     if (xyz.byteLength !== points * 6) return;
     this.frame = { points, xyz, floor, obstacles: message.obstacles, drops: message.drops,
+      terrain: terrainText(message.terrain),
       received: performance.now() };
     clearTimeout(this.staleTimer);
     this.staleTimer = setTimeout(() => this.draw(), STALE_MS + 10);
@@ -69,7 +83,9 @@ export class DepthView {
     g.fillStyle = '#0d1724';
     g.fillRect(0, 0, w, h);
     const frame = this.frame && performance.now() - this.frame.received < STALE_MS ? this.frame : null;
-    this.status.textContent = frame ? `D455 LIVE · ${frame.points.toLocaleString()} POINTS` : this.offline;
+    this.status.textContent = frame
+      ? [`D455 LIVE · ${frame.points.toLocaleString()} POINTS`, frame.terrain].filter(Boolean).join(' · ')
+      : this.offline;
     const floor = frame?.floor ?? -0.1;
     const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);

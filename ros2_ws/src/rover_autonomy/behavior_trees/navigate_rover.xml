@@ -1,10 +1,7 @@
 <!--
   Nav2's navigate_to_pose_w_replanning_and_recovery tree (Humble) with recovery
-  timing for this rover. The collision monitor slows everything to 40 % when
-  something is within ~0.3 m, which is exactly where recoveries run: the stock
-  0.05 m/s, 10 s backup then moved 2 cm/s and always timed out (simulation:
-  rover wedged behind a cabinet, in a doorway next to a walking person).
-  Backup 0.30 m at 0.10 m/s (4 cm/s when slowed) and a 20 s allowance.
+  timing for this rover. Try a checked backup after clearing remote costmap
+  cells. The collision monitor still limits any unsafe recovery command.
   No Spin: the LiDAR already sees 360 deg, so turning on the spot shows
   nothing new, and right after the costmaps are cleared it swept a corner
   0.33 m out into a door jamb (simulation, goreturn seed 5).
@@ -16,18 +13,25 @@
 -->
 <root main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
+    <LiveGoalBounds goal="{goal}" grid="{goal_grid}">
     <RecoveryNode number_of_retries="6" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
         <RateController hz="1.0">
           <RecoveryNode number_of_retries="1" name="ComputePathToPose">
-            <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+            <RememberGoal goal="{goal}" path_goal="{path_goal}">
+              <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+            </RememberGoal>
             <ClearCostmapExceptRegion name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
           </RecoveryNode>
         </RateController>
-        <RecoveryNode number_of_retries="1" name="FollowPath">
-          <FollowPath path="{path}" controller_id="FollowPath"/>
-          <ClearCostmapExceptRegion name="ClearLocalCostmap-Context" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
-        </RecoveryNode>
+        <GoalPathValid name="FollowOnlyCurrentGoalPath" goal="{goal}" path_goal="{path_goal}" path="{path}" grid="{goal_grid}">
+          <RecoveryNode number_of_retries="1" name="FollowPath">
+            <FollowPath path="{path}" controller_id="FollowPath"/>
+            <!-- optional early recovery -->
+            <ClearCostmapExceptRegion name="ClearLocalCostmap-Context" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
+            <!-- end optional early recovery -->
+          </RecoveryNode>
+        </GoalPathValid>
       </PipelineSequence>
       <ReactiveFallback name="RecoveryFallback">
         <GoalUpdated/>
@@ -36,10 +40,10 @@
             <ClearCostmapExceptRegion name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
             <ClearCostmapExceptRegion name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
           </Sequence>
-          <Wait wait_duration="5"/>
           <BackUp backup_dist="0.30" backup_speed="0.10" time_allowance="20"/>
         </RoundRobin>
       </ReactiveFallback>
     </RecoveryNode>
+    </LiveGoalBounds>
   </BehaviorTree>
 </root>

@@ -17,12 +17,9 @@ apt-get update
 
 echo "== ROS packages"
 apt-get install -y \
-  ros-humble-ros-base ros-dev-tools python3-colcon-common-extensions python3-rosdep \
-  python3-serial python3-numpy \
-  ros-humble-rosbridge-server ros-humble-rosbag2-storage-mcap \
-  ros-humble-robot-state-publisher ros-humble-tf2-ros \
-  ros-humble-realsense2-camera ros-humble-slam-toolbox \
-  ros-humble-navigation2 ros-humble-nav2-bringup
+  ros-humble-ros-base ros-dev-tools python3-rosdep \
+  ros-humble-rosbridge-server ros-humble-robot-state-publisher
+bash "$(dirname "${BASH_SOURCE[0]}")/install_deps.sh" --install
 
 if [ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]; then rosdep init; fi
 sudo -u "$USER_NAME" rosdep update || true

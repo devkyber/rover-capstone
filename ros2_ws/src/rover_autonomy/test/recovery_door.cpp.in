@@ -1,0 +1,73 @@
+// Astra 24 door.py native regression; production callbacks are generated.
+@FIXTURE@
+double shoe_y=.375,wall=.375;
+int cut=0;
+void probe(double face,double turn,bool present,bool hand=false,bool partial=false){
+  d::Config cfg;
+  d::Pipeline pipeline(cfg,3,d::XY(.255,.27),false);
+  Sim sim; auto &pose=*sim.odom_pose_;
+  constexpr double dt=.10;
+  int reversals=0,idle=0,longest=0,stopped=0;
+  double prior=0.; std::vector<double> jerk_x,jerk_y;XY prev{},acc{};
+  for(int i=-38;i<=159;i++){
+    sim.t=7.+i*dt;
+    bool blind=i>=-20;
+    if(hand && i<0)pose.position.x=.36*std::clamp((i+50)/30.,0.,1.); if(i<=0)pose.yaw=turn*std::max(0,10-std::abs(i+10))*.1;
+    auto frame=capture(sim.t,{pose.position.x,pose.position.y},face,pose.yaw,!blind||present,blind && !partial,float(shoe_y),float(shoe_y+.12));
+    if(partial && blind){
+      auto pixels = std::make_shared<std::vector<float>>(640*480);
+      for(int y=0;y<480;y++)for(int x=0;x<640;x++) (*pixels)[640*y+x]=(x>95&&x<545)?0.f:frame.image.raw(x,y);
+      frame.image.data=std::shared_ptr<const uint8_t>(pixels,reinterpret_cast<const uint8_t *>(pixels->data()));
+    }
+    auto result=pipeline.update(frame);
+    auto &mem=pipeline.memory();
+    auto obj=mem.snapshot();
+    if(i==-21)require(!obj.empty(),"shoe must be confirmed before occlusion");
+    auto keys=mem.candidates(result.guard.braking.keys,sim.t);
+    Points cand,full;
+    for(auto k:keys){auto p=d::centre(k,cfg.voxel);cand.push_back({p.x(),p.y()});}
+    for(auto p:result.guard.measured.points)full.push_back(pose.world({p.x(),p.y()}));
+
+    const auto ns=sim.now().nanoseconds();
+    if(cut==-99 && i==0){ sim.snapshot_.reset();sim.pending_={}; }
+    const bool receive=(cut==-99 ? i<0 : i<=cut) || (cut==-23 && i>=5);
+    if(receive && i%2)sim.join_view(false,ns,cand);
+    sim.join_view(true,ns,full);
+    if(receive && !(i%2))sim.join_view(false,ns,cand);
+    if(i==0)std::cout<<"cut="<<cut<<" joined="<<(sim.snapshot_ ? int(sim.snapshot_->candidates.size()) : -1)<<" ";
+        if(i<0)continue;
+    sim.guard.clear();sim.drops.clear();
+    for(auto p:result.guard.braking.points)sim.guard.push_back({p.x(),p.y()});
+    for(auto p:mem.drop_snapshot())sim.drops.push_back(pose.local({p.x(),p.y()}));
+    auto &p=result.patch;sim.patch={p.width,p.height,d::patch_resolution,{p.x,p.y},p.values};
+    if(i==0)std::cout<<"face="<<face<<" turn="<<turn<<" present="<<present<<" hand="<<hand<<" partial="<<partial<<" grid="<<obj.size()<<" guard="<<sim.guard.size()<<" candidates="<<cand.size()<<std::endl;
+
+    sim.points_.clear();
+    for(double x=-.95;x<3.;x+=.025) sim.points_.push_back(pose.local({x,-wall}));
+    for(double x=3.;x>-.95;x-=.025) sim.points_.push_back(pose.local({x,.7}));
+    sim.on_smoothed({.12,0.,0.});
+        sim.tick_view(sim.t);
+    auto v=sim.out;
+    std::cout<<"sample "<<i<<" "<<pose.position.x<<" "<<pose.position.y<<" "<<v.x<<" "<<v.y<<" "<<v.yaw<<std::endl;
+    if(hand && i<=3)std::cout<<"  hand i="<<i<<" x="<<v.x<<" y="<<v.y<<std::endl;
+    if(hand&&i>=2&&v.y>.01){std::cout<<" new goal lateral response delay="<<(i-2)*dt<<std::endl;break;}
+    if(std::abs(v.x)>.01){reversals+=prior*v.x<0;prior=v.x;}
+    if(v.speed()<.03){++stopped;++idle;}else idle=0;
+    longest=std::max(longest,idle);
+    XY vel{v.x,v.y}; auto next=(vel-prev)*10.;if(i>=2){jerk_x.push_back(std::abs(next.x-acc.x)*10.);jerk_y.push_back(std::abs(next.y-acc.y)*10.);}prev=vel;acc=next;sim.odom_speed_=v.speed();sim.odom_yaw_rate_=v.yaw;
+    pose.position=pose.world({dt*v.x,dt*v.y});pose.yaw+=dt*v.yaw;
+    bool intersects=pose.position.x+.255>.9 && pose.position.x-.255<1.1 && pose.position.y+.27>shoe_y;
+    double radius=.27*std::abs(std::cos(pose.yaw))+.255*std::abs(std::sin(pose.yaw));
+    intersects=intersects||pose.position.y-radius < -wall||pose.position.y+radius>.7;
+    if(intersects||i==159){
+      std::sort(jerk_x.begin(),jerk_x.end());std::sort(jerk_y.begin(),jerk_y.end()); std::cout<<" jerk95="<<jerk_x[size_t(.95*(jerk_x.size()-1))]<<","<<jerk_y[size_t(.95*(jerk_y.size()-1))]<<"  t="<<sim.t<<" x="<<pose.position.x<<" y="<<pose.position.y<<" yaw="<<pose.yaw<<" crossing="<<intersects<<" contact="<<(intersects&&present)<<" guard="<<sim.guard.size()<<" votes="<<result.guard.measured.points.size()<<" unresolved="<<cand.size()<<" reversals="<<reversals<<" idle="<<longest*dt<<" stopped="<<double(stopped)/(i+1)<<std::endl;
+      break;
+    }
+  }
+}
+}
+
+
+int main(){r::cut=200;for(double face:{1.,-1.})for(double y:{.375})for(double w:{.375,.425}){
+  r::shoe_y=y;r::wall=w;std::cout<<"edge="<<y<<" wall="<<w<<" ";r::probe(face,.36,true);
+}}

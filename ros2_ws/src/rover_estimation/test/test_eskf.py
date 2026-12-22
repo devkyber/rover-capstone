@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from rover_estimation.eskf import Eskf, GRAVITY, quat_from_up, quat_to_rot
+from rover_estimation.eskf import BG, TH, Eskf, GRAVITY, quat_from_up, quat_to_rot
 
 
 class TestEskf(unittest.TestCase):
@@ -19,6 +19,13 @@ class TestEskf(unittest.TestCase):
         for _ in range(1000):
             kf.predict([0, 0, 0], [0, 0, GRAVITY], 0.005)
         self.assertLess(np.linalg.norm(kf.p), 1e-9)
+
+    def test_blended_gyro_scales_bias_coupling_in_covariance(self):
+        kf = Eskf(1e-3, 1e-2, 1e-5, 1e-4)
+        dt, mpu_weight = .005, .6
+        bias_covariance = kf.P[BG, BG].copy()
+        kf.predict([0, 0, 0], [0, 0, GRAVITY], dt, gyro_bias_scale=mpu_weight)
+        np.testing.assert_allclose(kf.P[TH, BG], -dt * mpu_weight * bias_covariance)
 
     def test_heading_update_pulls_yaw(self):
         kf = Eskf(1e-3, 1e-2, 1e-5, 1e-4)

@@ -31,6 +31,7 @@ class FlipStatus:
     state: str               # UPRIGHT / INVERTED / ON_SIDE / TRANSITION
     inverted: bool           # mapping in use (last settled face)
     up_z: float
+    confirmed_at: float = None  # source time of face selection, retained on slopes
 
 
 class FlipClassifier:
@@ -41,6 +42,7 @@ class FlipClassifier:
         self.inverted = inverted
         self._candidate = None
         self._since = None
+        self.confirmed_at = None
 
     def update(self, up, gyro_norm, t):
         """up: (x, y, z) up vector in chassis_link; gyro_norm rad/s; t seconds."""
@@ -50,7 +52,7 @@ class FlipClassifier:
 
         if gyro_norm > cfg.tumble_rate:
             self._candidate = None
-            return FlipStatus(TRANSITION, self.inverted, up_z)
+            return FlipStatus(TRANSITION, self.inverted, up_z, self.confirmed_at)
 
         if up_z > cfg.enter_face:
             face = False
@@ -59,16 +61,18 @@ class FlipClassifier:
         else:
             self._candidate = None
             state = ON_SIDE if abs(up_z) < cfg.side_band else TRANSITION
-            return FlipStatus(state, self.inverted, up_z)
+            return FlipStatus(state, self.inverted, up_z, self.confirmed_at)
 
         if face == self.inverted:
             self._candidate = None
-            return FlipStatus(INVERTED if face else UPRIGHT, face, up_z)
+            self.confirmed_at = t
+            return FlipStatus(INVERTED if face else UPRIGHT, face, up_z, t)
 
         if self._candidate != face:
             self._candidate, self._since = face, t
         if t - self._since >= cfg.settle_s:
             self.inverted = face
             self._candidate = None
-            return FlipStatus(INVERTED if face else UPRIGHT, face, up_z)
-        return FlipStatus(TRANSITION, self.inverted, up_z)
+            self.confirmed_at = t
+            return FlipStatus(INVERTED if face else UPRIGHT, face, up_z, t)
+        return FlipStatus(TRANSITION, self.inverted, up_z, self.confirmed_at)

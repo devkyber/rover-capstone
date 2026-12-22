@@ -1,0 +1,36 @@
+{
+  "baseline": "265851a",
+  "line_endings": "LF and one trailing newline; original statements unchanged",
+  "reviewer_sources": {
+    "test_astra15.py.txt": "scratchpad/a15review/test_astra15.py (S17 tests only)",
+    "test_astra16.py.txt": "scratchpad/a16review/test_astra16.py (S17 tests only)",
+    "test_astra19.py.txt": "scratchpad/a19review/test_astra19.py",
+    "test_astra22.py.txt": "scratchpad/a22review/test_astra22.py",
+    "s17_acceptance.py.txt": "private/team/acceptance/s17_acceptance.py (Astra 24)",
+    "flips.json": "a19review/flips.txt: first TRANSITION + preceding UPRIGHT, one-second slice",
+    "test_astra25.py.txt": "scratchpad/a25review/test_astra25.py (unchanged)",
+    "station25.mjs": "scratchpad/a25review/station.mjs (unchanged)"
+  },
+  "sha256": {
+    "drive_node_265851a.py.txt": "3f105275956235b53b5daa024f94a138b115945aec0af4e2bfee7161dac8b93f",
+    "flips.json": "03f202055fc3ff9a896d8db6bf0400204b0903b5a07bb934ec1699973e3450bd",
+    "G_imu.json": "0b903970b3c93077c87789d8e1c22c61cc3f076f3cb1cdc8cc56a9eeedefe07e",
+    "rover_265851a.yaml": "88d91172fe47dbaeb4bdf68b80f86b469d33bc5e7d223e484b1ad2bc1d1996e6",
+    "s17_acceptance.py.txt": "f3c0fc77fff56d0a25529cfa719aeab859cb2a4551b233aa381c612e6bc0d593",
+    "test_astra15.py.txt": "62e76d0bb1a3e7dc371386699d8036aaa26306336ba9f058f957c3df5d08d33b",
+    "test_astra16.py.txt": "fd59836953e8c10988a729416b785b8efe6259d4d2bc4dd32b4a3f50f5469840",
+    "test_astra19.py.txt": "1a67fee19eb9e0116da1d8cc1d9af98305db1e967491144249db109ff229cca5",
+    "test_astra22.py.txt": "87bb8c837c0d50defea726db22b95844ec131d0e26c1ae875e660888cb00f372",
+    "station/web/link.js": "c4bba9d6214dacb9e37dd9e5445b427e14b39badeac495267d5a36e685c52fc4",
+    "station/web/test_face_clock.mjs": "bfe778a0b4f135277455b5177a3b03ec765ba95bb4b7ef4e36319589d4b26ecf",
+    "station25.mjs": "cbb1b678bf3d02a1b4d8b2422cf8350be9670970d29059b63d93c7e856cd7792",
+    "test_astra25.py.txt": "a27d72c53bcb8e9853a71032593899cf0e0223467430475bbde9cdced74d6a46",
+    "base_station/link.js": "c6f3e3793ecbc7bd2af0a54a944e9a01cd089ec90ede23556bb463176136230c",
+    "base_station/link_policy.js": "71bbfe9cf1d5e0ad056f6593a6baf35954da76f1fcb76a6bc04749f63b8e15db",
+    "base_station/main.js": "7998f1b61c937dc8391de58ac59468ec0e38205d6a9cb4efe6c070ea524bfc9d",
+    "base_station/station_link.py": "da0eb86cdbbb2e249e3746de23b032cefd390c2dec234ab73bb13925055da92a",
+    "station/web/link_policy.js": "71bbfe9cf1d5e0ad056f6593a6baf35954da76f1fcb76a6bc04749f63b8e15db",
+    "station/web/main.js": "5fa5b68edd5d20147897137a11280ceae8c95d112f62c29fc39f0a9df1afdaf4",
+    "station/web/test_face_delivery.mjs": "0acc3eb61ed740d04733b561c924f83f3f9387c676b73efac9c37f17fa8bffef"
+  }
+}

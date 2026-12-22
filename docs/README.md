@@ -15,6 +15,8 @@ jump to the page that owns the fact you need.
 | 08 | [Plan and decisions](08_plan.md) | Baseline scope, build order, decisions taken and still open |
 | 09 | [Simulation](09_simulation.md) | Software-in-the-loop: our code against a simulated chassis and sensors, scored scenarios |
 | 10 | [Research review](10_research_review.md) | Published work and fielded robots against this stack: 12 ranked improvements with sources and code locations (2026-12-10) |
+| | [D455 field replay](d455_replay.md) | Measured floor coverage and labelled chair-leg and footwear matches, recording gaps and CPU timings |
+| | [D455 moving objects](d455_retained_objects.md) | Evidence for removing an obstacle, costmap behavior and walking-person trials |
 
 ## Where each fact lives
 
@@ -23,12 +25,13 @@ jump to the page that owns the fact you need.
 | Swerve and flip equations | `rover_core/swerve.py`, `rover_core/flip.py`; explained in [04](04_kinematics_and_flip.md) |
 | ESKF equations | `rover_estimation/eskf.py`; explained in [05](05_estimation.md) |
 | Estimator update order, noise and gates | `rover_estimation/estimator.py` (`EstimatorConfig`) |
+| LiDAR matching limits and measurement covariance | `rover_estimation/lidar_odometry.py` (`LidarOdomConfig`) |
 | IMU mounting and estimator node settings | `rover_estimation/config/estimation.yaml` |
 | MPU-9250 register settings | `rover_imu/mpu9250.py` |
 | Message contracts | `rover_interfaces/msg/*.msg` |
 | SLAM and Nav2 settings (speeds, footprint, controller) | `rover_autonomy/config/slam.yaml`, `nav2.yaml`; explained in [06](06_autonomy.md) |
-| Mission rules (battery, stall, frontier choice) | `rover_autonomy/mission_node.py`, `frontier.py` |
-| Simulation noise and truth | `rover_sim/config/sim.yaml`; worlds in `rover_sim/worlds/`; explained in [09](09_simulation.md) |
+| Mission rules (battery, stall, frontier choice) | [Mission tree](../ros2_ws/src/rover_autonomy/behavior_trees/mission.xml), `rover_autonomy/mission_policy.py`, `frontier.py` |
+| Simulation noise and truth | `rover_sim/config/sim.yaml`, terrain contact in `rover_sim/rover_sim/terrain.py`, worlds in `rover_sim/worlds/`; explained in [09](09_simulation.md) |
 | Pin-level wiring | [02 Hardware](02_hardware.md) |
 | PDB schematic, BOM, Pico pinout | [PCB repository](https://github.com/devkyber/PCB/blob/main/projects/rover-pdb/README.md) |
 | Scout device protocol | devkyber/Rover `docs/13_scout_integration.md` until the Scout bridge moves here |

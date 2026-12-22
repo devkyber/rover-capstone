@@ -1,11 +1,7 @@
 """Station video: D455 colour image -> H.264 on ws://<jetson>:8001/video.
 
-A process of its own, separate from station_link on port 8000: decoding a
-1280x800 RGB image 30 times a second and encoding it in software uses a
-whole CPU core, and in the same Python process it would delay drive
-commands and telemetry.
-
-The camera topic is subscribed only while a Station watches. Stats for the
+The camera topic is subscribed while a Station watches or RECORD runs.
+Recording alone uses half the configured frame rate. Stats for the
 Station's CAMERA health chip go out on /rover/video_status (JSON, 1 Hz):
 {"fps", "mbps", "viewers", "error", "recording": {...}}.
 
@@ -24,7 +20,9 @@ import threading
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile
+from rclpy.serialization import deserialize_message
+from .sensor_qos import sensor_input_qos
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
@@ -43,6 +41,9 @@ class VideoLink(Node):
             on_event=lambda text: self.get_logger().info(text),
             rotate_180=p("video_rotate_180", False).value)
         self._sub = None
+        self._next_record_frame = 0.0
+        self._demand_lock = threading.Lock()
+        self._demand_changed = self.create_guard_condition(self._subscription)
         self.pub_status = self.create_publisher(String, "/rover/video_status", 10)
         self.video_root = os.path.expanduser(p("video_root", "~/rover-capstone/logs/video").value)
         self._session = None
@@ -51,7 +52,6 @@ class VideoLink(Node):
         self._rec_error = ""
         self.create_subscription(String, "/rover/recorder/status", self._on_run, 10)
         self.create_subscription(String, "/rover/video/command", self._on_command, 10)
-        self.create_timer(0.5, self._subscription)
         self.create_timer(1.0, self._status)
 
         link = self
@@ -69,14 +69,40 @@ class VideoLink(Node):
         self.get_logger().info(f"video on port {self.port}")
 
     def _subscription(self):
-        want = self.video.watching()
+        want = camera_stream.available() and self.video.watching()
         if want and self._sub is None:
-            self._sub = self.create_subscription(Image, self.topic, self._on_image, qos_profile_sensor_data)
+            qos = QoSProfile(depth=1, reliability=sensor_input_qos.reliability,
+                             durability=sensor_input_qos.durability)
+            self._sub = self.create_subscription(Image, self.topic, self._on_image, qos, raw=True)
         elif not want and self._sub is not None:
             self.destroy_subscription(self._sub)
             self._sub = None
+            self._next_record_frame = 0.0
 
-    def _on_image(self, m):
+    def _notify_demand(self):
+        with self._demand_lock:
+            if self._demand_changed is not None:
+                self._demand_changed.trigger()
+
+    def _on_image(self, payload):
+        with self.video._lock:
+            viewed = bool(self.video._viewers)
+            recording = self.video.recording is not None
+        if not viewed and not recording:
+            return
+        now = time.monotonic()
+        # Use the stream's existing admission deadline before copying pixels
+        # into a typed Image. Its push() still validates the frame and rate.
+        if now < self.video._next_due - .010:
+            return
+        if viewed:
+            self._next_record_frame = 0.0
+        elif now < self._next_record_frame - .010:
+            return
+        else:
+            period = 2.0 / self.video.fps
+            self._next_record_frame = max(self._next_record_frame + period, now + period - .010)
+        m = deserialize_message(payload, Image)
         self.video.push(m.width, m.height, m.encoding, m.data)
 
     # ── recording ────────────────────────────────────────────────────
@@ -102,13 +128,16 @@ class VideoLink(Node):
                 self._rec_status, self._rec_error = "error", f"cannot start video file: {e}"
                 return
             self._rec_status, self._rec_error = "recording", ""
+            self._next_record_frame = 0.0
             with self.video._lock:
                 self.video.recording = self._file
+            self._notify_demand()
             self.get_logger().info(f"video recording to {self._file.path}")
         elif action == "stop" and self.video.recording is not None:
             f = self.video.recording
             with self.video._lock:
                 self.video.recording = None
+            self._notify_demand()
             self._rec_status = "saving"
 
             def finish():
@@ -150,6 +179,7 @@ class VideoLink(Node):
             return
         viewer = camera_stream.Viewer(ws)
         self.video.add(viewer)
+        self._notify_demand()
 
         def drain():                       # notice the page closing the socket
             try:
@@ -168,9 +198,12 @@ class VideoLink(Node):
         finally:
             viewer.close()
             self.video.remove(viewer)
+            self._notify_demand()
             ws.close()
 
     def destroy_node(self):
+        with self._demand_lock:
+            self._demand_changed = None
         if self.video.recording is not None:   # finish the MP4 before exiting
             f = self.video.recording
             self.video.recording = None

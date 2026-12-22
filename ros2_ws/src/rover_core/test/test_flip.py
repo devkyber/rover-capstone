@@ -11,6 +11,20 @@ def up_at(angle_deg):
 
 
 class FlipTest(unittest.TestCase):
+    def test_confirmation_survives_unreported_settlement_and_slope(self):
+        for initial in (False, True):
+            f = FlipClassifier(inverted=initial)
+            for state in (up_at(90), up_at(45), up_at(0)):
+                s = f.update(state, math.radians(300), 0.0)
+                self.assertIsNone(s.confirmed_at)
+            face = up_at(0 if initial else 180)
+            self.assertIsNone(f.update(face, 0.0, 0.0).confirmed_at)
+            s = f.update(face, 0.0, 0.31)  # settlement between 20 Hz reports
+            self.assertEqual((s.inverted, s.confirmed_at), (not initial, 0.31))
+            for slope in (90, 45, 135):
+                s = f.update(up_at(slope), 0.0, 10.0)
+                self.assertEqual((s.inverted, s.confirmed_at), (not initial, 0.31))
+
     def test_settles_inverted_after_roll(self):
         f = FlipClassifier()
         self.assertEqual(f.update(up_at(0), 0, 0.0).state, UPRIGHT)

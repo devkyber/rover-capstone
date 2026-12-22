@@ -1,0 +1,57 @@
+{
+  "astra24/acceptance/s3_acceptance.py": {
+    "source": "acceptance\\s3_acceptance.py",
+    "sha256": "ced9d45d88b3fe8da553cf60f97880a17789d3a496555f284dc3d9517a58e639",
+    "lf_sha256": "ced9d45d88b3fe8da553cf60f97880a17789d3a496555f284dc3d9517a58e639"
+  },
+  "astra24/s3_evidence.json": {
+    "source": "s3_evidence.json",
+    "sha256": "8422b2a61e18e4f40a9614d0912d60f3c290367c8f824ac174d3a199365002e5",
+    "lf_sha256": "72b3e335d5221abec7897e956d69e53a8a5ae2c9b476424e54de5392f16048c0"
+  },
+  "astra15/test_astra15.py": {
+    "source": "a15review\\test_astra15.py",
+    "sha256": "62e76d0bb1a3e7dc371386699d8036aaa26306336ba9f058f957c3df5d08d33b",
+    "lf_sha256": "62e76d0bb1a3e7dc371386699d8036aaa26306336ba9f058f957c3df5d08d33b"
+  },
+  "astra15/mission15.py": {
+    "source": "a15review\\single3\\mission15.py",
+    "sha256": "3b1ae14867c582598fbc8e18f32fb8532bb90d5358db645412fa8d22a3857469",
+    "lf_sha256": "3b1ae14867c582598fbc8e18f32fb8532bb90d5358db645412fa8d22a3857469"
+  },
+  "astra15/motion.py": {
+    "source": "a15review\\single3\\motion.py",
+    "sha256": "00211b4251a7364b02825646e4bdc45d6c676e3873ca6e2d484583b09c555151",
+    "lf_sha256": "00211b4251a7364b02825646e4bdc45d6c676e3873ca6e2d484583b09c555151"
+  },
+  "astra17/test_astra17.py": {
+    "source": "a17review\\fixtures\\test_astra17.py",
+    "sha256": "2d0ce60c80e770988b0acba00c4adaf390d7b14d2bb14dfff05fdb34ae78c8ff",
+    "lf_sha256": "1233c660e8593256127084b754795b2e5da9c0c76af813c46221d47136c5205e"
+  },
+  "astra17/passage.py": {
+    "source": "a17review\\fixtures\\passage.py",
+    "sha256": "019af14cf19039aed9daa9b7bba6030982f91a3c00c6ddc25406cc305e24e04c",
+    "lf_sha256": "cc243f06d5813569e1893267c107780d8718afe6475eac2365ee8f9a2af27e05"
+  },
+  "astra17/extra.py": {
+    "source": "a17review\\fixtures\\extra.py",
+    "sha256": "0b3b6103c8bdf8d519d58629972a05ee42e8fabfbf83b0e5ad8a6424093ec33d",
+    "lf_sha256": "d7aeda7ab10bb8efe89095f6e28907ce77d1fc41a3d92b5b6869c4fe5b3c5b1d"
+  },
+  "astra21/test_astra21.py": {
+    "source": "a21review\\test_astra21.py",
+    "sha256": "88dc3cc97519f44f74b1e388015baff88adb3ac31c920ae5ee51a6b756b88ed1",
+    "lf_sha256": "90fb8d33b79ae7954c2deeae682b47b71353d0cd0749e4e322ada8646272df92"
+  },
+  "astra15/base/mission_policy.py": {
+    "source": "265851a:ros2_ws/src/rover_autonomy/rover_autonomy/mission_policy.py",
+    "sha256": "66f77666dde150507dc9f61806730d2924b875c40b3f3a1b9191b7f9aa670935",
+    "lf_sha256": "66f77666dde150507dc9f61806730d2924b875c40b3f3a1b9191b7f9aa670935"
+  },
+  "astra15/base/mission_node.py": {
+    "source": "265851a:ros2_ws/src/rover_autonomy/rover_autonomy/mission_node.py",
+    "sha256": "73c378c12e6256c708645c073061b3f9a9e4f6ca81f3edeb61d9efa6499c0850",
+    "lf_sha256": "73c378c12e6256c708645c073061b3f9a9e4f6ca81f3edeb61d9efa6499c0850"
+  }
+}
