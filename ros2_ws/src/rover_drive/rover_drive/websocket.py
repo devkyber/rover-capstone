@@ -19,6 +19,8 @@ browser sent; after that both sides exchange FRAMES -- a 2-14 byte header
 giving the kind and length, then the payload.
 """
 import base64
+import collections
+import socket
 import hashlib
 import struct
 import threading
@@ -150,4 +152,57 @@ def accept(sock):
     sock.sendall(("HTTP/1.1 101 Switching Protocols\r\n"
                   "Upgrade: websocket\r\nConnection: Upgrade\r\n"
                   f"Sec-WebSocket-Accept: {answer}\r\n\r\n").encode("ascii"))
-    return WebSocket(sock, reader, request_line[1].split("?")[0])
+    ws = WebSocket(sock, reader, request_line[1].split("?")[0])
+    ws.origin = headers.get("origin", "")
+    return ws
+
+
+class ControlWriter:
+    """A slow Wi-Fi viewer must not stall ROS callbacks for all operators."""
+    def __init__(self, ws):
+        self.ws = ws
+        self.ready = threading.Condition()
+        self.latest = None
+        self.events = collections.deque()
+        self.done = False
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def post(self, text, *, telemetry=False):
+        with self.ready:
+            if self.done:
+                return
+            if telemetry:
+                self.latest = text  # supersede a pending sample, never queue old poses
+            elif len(self.events) < 32:
+                self.events.append(text)
+            else:
+                # Reconnect rather than silently dropping a command result.
+                self.done = True
+                try:
+                    self.ws.sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            self.ready.notify()
+
+    def stop(self):
+        with self.ready:
+            self.done = True
+            self.ready.notify()
+
+    def _run(self):
+        try:
+            while True:
+                with self.ready:
+                    self.ready.wait_for(lambda: self.done or self.events or self.latest is not None)
+                    if self.done:
+                        return
+                    if self.events:
+                        text = self.events.popleft()
+                    else:
+                        text, self.latest = self.latest, None
+                self.ws.send(text)
+        except OSError:
+            try:
+                self.ws.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass

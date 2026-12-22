@@ -184,6 +184,88 @@ ssh taeholee@rover.local 'source /opt/ros/humble/setup.bash && cd ~/rover-capsto
 Logs: `journalctl -u rover-capstone -f`. The old `rover-field.service` stays
 disabled; both runtimes would open the U2D2.
 
+### V22 Scout
+
+The vehicle launch starts the optional bridge when installed. Use
+`use_scout:=false` to leave it out. The bridge starts a connection as soon
+as it finds the paired key, even with no Station attached. Open the
+[Station](../README.md#drive-the-rover) and connect to the rover once. S1
+should then show ONLINE, battery voltage and the Jetson–Scout round trip.
+The browser never needs the board key.
+
+- Use the [Rover LAN](02_hardware.md#network) with client isolation off
+  between bands. The board supplier reports that plugging in USB disables
+  Wi-Fi, even with a charging cable. Keep the USB tool and other TCP
+  clients disconnected during Wi-Fi use.
+- The [client defaults](../ros2_ws/src/rover_scout/v22_scout/jumper.py)
+  use `v22-scout.local` on TCP 9000 and the Jetson service user's
+  `~/.config/v22/v22.key`. Use the existing paired key with mode 0600.
+  Never copy it to the repository, a ROS parameter value or the Station.
+  KEY MISSING means the Jetson cannot find that file.
+- Where mDNS is unreliable, use a router DHCP reservation and set
+  `scout_1.host` under `scout_bridge.ros__parameters` in
+  [rover.yaml](../ros2_ws/src/rover_drive/config/rover.yaml). The field
+  service uses `scout_1.ip_hint` together with `scout_1.wifi_mac` to
+  reuse a known LAN address during reconnects. Each session still needs
+  a signed response. Only S1 is configured.
+- Use a trusted network. The relay permits Scout commands from the local
+  Station page served on localhost or loopback. Set `station_link`'s
+  `scout_operator_ip` to restrict them to one laptop IP. Origin and IP
+  checks do not authenticate a person. The Station WebSocket is unencrypted.
+  Monitor mode disables controls in the page.
+- The Scout panel addresses S1 directly. Hold a control with pointer or Enter and release to
+  revoke the hold. Use STOP SCOUT for the selected device. Rover E-STOP
+  revokes all Scout motion. An accepted command indicates protocol
+  acceptance only. Check fresh output feedback. Servo feedback reports
+  the commanded angle. With no fresh data, output state is unknown.
+- The [client](../ros2_ws/src/rover_scout/v22_scout/link.py) limits input
+  authority to 140 ms and expires board data at 160 ms. Neither measures
+  time to physical stop. Losing focus or the operator link ends a hold.
+  During idle polling the client can drain a delayed response without
+  displaying it or extending control. The bridge backs off up to one
+  second between retries. TCP and DNS timeouts can add delay. New
+  sessions begin with STATUS and never replay an earlier command.
+- The sensors panel shows the estimate source. For `v22-exec/2` the ESP32
+  computes heading relative to the calibrated origin, elevation and
+  trajectory. Predictions require a load reference and valid pose.
+  During an E-STOP a focused operator can still calibrate a stationary
+  Scout with fresh feedback or cancel an onboard calibration. Starting
+  a calibration clears the previous origin and jump history. Reconnecting
+  does not reset them. For legacy `v22-exec/1`, the Jetson estimator
+  starts over on reconnect and heading needs recalibration.
+- SCOUT PATH shows the heading and elevation dials below the controls.
+  Toggle 3D or TOP for the same 33 estimated points. X is initial forward,
+  Y is right and Z is up. Blue marks the start, gold the estimated path
+  and green the predicted landing. The coordinates refer to the initial
+  calibration frame. They cannot locate the Scout on the rover map.
+  Missing predictions show the board reason. Stale frames clear the plot.
+- DISCONNECT on the Scout panel suppresses automatic retries for that unit
+  until CONNECT or bridge restart. A pairing or protocol error also needs
+  explicit reconnection after correction. Closing the Station alone keeps
+  the Jetson collecting data. See [recording](07_data_and_logging.md#scout-data).
+
+#### Scout in the existing Station
+
+Use the usual Station dashboard. Connecting to the Jetson also connects
+the [Scout panel](../station/web/scout_link.js). A V22-capable drive
+release carries Scout on the primary control socket. For the older
+long-run release the dashboard opens port 8002 on the same Jetson
+automatically. Check the S1 chip for board authentication even if the
+rover says CONNECTED. Rover disconnect ends a hold and closes both links.
+
+For a lab session with the gateway restricted to loopback, forward laptop
+loopback port 18002 to the same Jetson's loopback port 8002 over SSH.
+On the localhost page set the query parameter `scoutTunnelFor` to the
+exact rover address. This override only applies to that address. Omit the
+parameter on the field network.
+
+The Jetson user services `rover-v22-bridge` and `rover-v22-station`
+run independently of the currently installed drive release. The gateway
+accepts connections through loopback and the field address. The standalone
+bridge requires fresh rover drive status for motion. It publishes Scout topics, but the other release's recorder does
+not include them. Before switching to the integrated capstone launch,
+stop and disable both standalone services to avoid two socket owners.
+
 ### Motor IDs and directions
 
 With the Ø200 chassis lifted and the drive service stopped, the wheel-spin

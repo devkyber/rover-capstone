@@ -20,6 +20,7 @@ setup(
     entry_points={"console_scripts": [
         "drive_node = rover_drive.drive_node:main",
         "station_link = rover_drive.station_link:main",
+        "scout_station = rover_drive.scout_station:main",
         "dxl_check = rover_drive.dxl_check:main",
         "dxl_direction_test = rover_drive.dxl_direction_test:main",
         "pico_battery = rover_drive.pico_battery:main",

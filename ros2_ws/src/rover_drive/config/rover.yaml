@@ -41,8 +41,14 @@ drive:
     # steer_sign +1 on all corners: checked with dxl_direction_test --steer-only
     # (2026-12-09), positive Goal Position turned every wheel's front left.
 
+scout_bridge:
+  ros__parameters:
+    # Use the service user's paired key. Only S1 is commissioned.
+    scout_2.host: ""
+
 station_link:
   ros__parameters:
+    scout_operator_ip: ""       # optional laptop IP restriction on the trusted Rover LAN
     port: 8000                  # old Station protocol port
     max_yaw_rate: 1.0           # rad/s at full turn stick
     telemetry_hz: 50.0          # Station redraw/plot rate; ~1.5 kB JSON per message

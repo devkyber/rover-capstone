@@ -33,6 +33,7 @@
   <button id="connect" type="button">CONNECT</button>
   <span id="link-label" class="status-text" role="status">DISCONNECTED</span>
 
+  <button id="restart-service" type="button" hidden title="Restart Jetson rover service · resets map and HOME">RESTART</button>
   <select id="station-view" aria-label="Station view" hidden>
     <option value="dashboard">Dashboard + control</option>
     <option value="monitor">Monitor only</option>
@@ -56,6 +57,14 @@
           title="Clear the plots, path and statistics on this page. The rover and its log are not touched.">RESET</button>
   <button id="theme" type="button" aria-label="Switch between dark and light">&#9728;</button>
 </header>
+<dialog id="restart-dialog" aria-labelledby="restart-title" aria-describedby="restart-status" lang="ko">
+  <strong id="restart-title">Jetson 주행 서비스 재시작</strong>
+  <p id="restart-status" role="status"></p>
+  <div>
+    <button type="button" id="restart-close" autofocus>취소</button>
+    <button type="button" id="restart-confirm" hidden>주차·비상정지 확인 후 재시작</button>
+  </div>
+</dialog>
 
 <p id="mode-note" class="mode-note" role="status" hidden></p>
 
@@ -91,6 +100,11 @@
         <div id="video-banner" class="banner"><span id="video-banner-message">Not connected to the rover</span></div>
         <div id="video-recording" class="video-recording" role="group" aria-label="Video recording">
           <button type="button" data-video-start disabled>RECORD</button>
+          <div id="final-capture" hidden>
+            <button type="button" data-final-start disabled>FINAL REC</button>
+            <button type="button" data-final-stop hidden disabled>STOP &amp; SAVE</button>
+            <output role="status" hidden></output>
+          </div>
           <button type="button" data-video-stop disabled>STOP &amp; SAVE</button>
           <span data-video-status role="status" aria-live="polite">VIDEO REC UNAVAILABLE</span>
         </div>
@@ -133,6 +147,8 @@
       <div class="panel-head">
         <h2>MAP · AUTONOMY</h2><span id="map-note" class="head-note">click: go to</span>
         <label class="map-truth" title="Simulation only: true walls, people and true pose (outline)"><input id="map-truth" type="checkbox" checked> TRUTH</label>
+        <button id="map-restart" class="small" type="button" title="Restart drive service and reset map and HOME" hidden>RESTART</button>
+        <button id="ab-toggle" type="button" class="small" title="Compare side waypoints on the next GO TO" aria-controls="ab-panel" aria-expanded="false" hidden>A/B</button>
         <button id="map-fit" type="button" class="small">FIT</button>
       </div>
       <div class="map-body">
@@ -140,6 +156,20 @@
         <div class="mission-side">
           <div class="mission-head"><span id="mission-chip" class="chip idle">NO AUTONOMY</span></div>
           <p id="mission-detail" class="mission-detail">Mission manager not running</p>
+          <section id="ab-panel" aria-label="Side waypoint experiment" hidden>
+            <div class="ab-actions">
+              <button type="button" id="ab-A" disabled title="Next GO TO without side waypoints">A BASE</button>
+              <button type="button" id="ab-B" disabled title="Next GO TO with side waypoints">B SIDE</button>
+              <button type="button" id="ab-off" disabled>OFF</button>
+              <button type="button" id="ab-export" disabled>CSV</button>
+            </div>
+            <output id="ab-info" role="status"></output>
+            <button type="button" id="ab-repeat" title="Send the previous trial destination now" hidden disabled></button>
+            <table id="ab-table" hidden title="Same goal, within 20 cm and 15 degrees of last valid start. Arrival for successes only.">
+              <thead><tr><th></th><th>Goal</th><th>Stop s</th><th>Time s</th><th>m</th><th>Rpt</th></tr></thead>
+              <tbody><tr id="ab-row-A"></tr><tr id="ab-row-B"></tr></tbody>
+            </table>
+          </section>
           <div class="mission-buttons" role="group" aria-label="Missions">
             <button id="m-explore" type="button" title="Map everything reachable, then return home">EXPLORE</button>
             <button id="m-home" type="button" title="Return to the start pose">HOME</button>
@@ -185,56 +215,51 @@
         </div>
       </section>
 
-      <section id="jumper-panel" class="operation-section jumper" aria-label="Scout 1 controls">
+      <section id="jumper-panel" class="operation-section jumper" aria-label="V22 Scout">
         <div class="panel-head">
-          <h2>SCOUT 1</h2>
+          <h2>SCOUT</h2>
           <span id="jumper-state" class="chip idle">OFF</span>
-          <span id="jumper-capture-badge" class="capture-badge" title="Raw capture status; individual sensor health and file finalization are separate">CAPTURE --</span>
+          <span id="jumper-battery" class="head-note">--</span>
         </div>
-        <p id="jumper-device" class="scout-device">Not configured</p>
-        <div class="jumper-actions" role="group" aria-label="Scout independent commands">
-          <button id="jumper-latch" type="button" title="Move J5 to LOCK; motor output is unchanged" disabled>LOCK</button>
-          <button id="jumper-prepare" type="button" title="Move J5 to PULL; motor output is unchanged" disabled>PULL</button>
-          <button id="jumper-launch" type="button" title="Move J5 to LAUNCH (110°); motor output is unchanged" disabled>LAUNCH</button>
-          <button id="jumper-compress" type="button" title="Start forward rotation; servo output is unchanged" disabled>COMPRESS</button>
-          <button id="jumper-decompress" type="button" title="Start reverse rotation at the same duty; servo output is unchanged" disabled>DECOMPRESS</button>
-          <button id="jumper-stop" type="button" title="Stop either rotation direction; keep the J5 servo output" disabled>STOP ROTATION</button>
-          <button id="jumper-estop" type="button" title="Turn this Scout's motor and servo outputs off" disabled>E-STOP</button>
+        <p id="jumper-device" class="scout-device">Waiting for Jetson</p>
+        <div class="jumper-ownership">
+          <button id="jumper-connect" disabled>CONNECT</button>
+          <button type="button" id="jumper-calibrate" disabled title="Hold still for 3 s. Resets the origin and clears jump history.">CALIBRATE</button>
+          <button id="jumper-stop" disabled>STOP SCOUT</button>
         </div>
+        <div class="jumper-actions" role="group" aria-label="Hold to operate Scout">
+          <button data-op="WHEEL" disabled>WHEEL</button>
+          <button data-op="LOAD" disabled>LOAD</button>
+          <button data-op="LOCK" disabled>LOCK</button>
+          <button data-op="PULL" disabled>PULL</button>
+          <button data-op="CENTER" disabled>CENTER</button>
+          <button data-op="RELEASE" disabled>RELEASE</button>
+        </div>
+        <p class="hint" id="jumper-hint">Hold one action. Release to stop.</p>
+        <p id="jumper-note" class="jumper-note" role="status"></p>
         <details class="jumper-details">
-          <summary>Status / setup</summary>
-          <div class="jumper-detail-body operation-detail-body">
-            <p class="jumper-connection"><span id="jumper-address">--</span> · <span id="jumper-owner">No controller</span></p>
-            <p id="jumper-note" class="jumper-note" role="status">Jumper connection is not enabled</p>
-            <dl class="jumper-readings">
-              <div><dt>Battery</dt><dd id="jumper-battery">--</dd></div>
-              <div><dt>Encoder / progress</dt><dd id="jumper-encoder">--</dd></div>
-              <div><dt>Compression result</dt><dd id="jumper-cycle">--</dd></div>
-              <div><dt>API / outputs</dt><dd id="jumper-health">--</dd></div>
-            </dl>
-            <div class="jumper-sensors">
-              <article><h3>ICM-45605</h3><pre id="jumper-icm">No samples</pre></article>
-              <article><h3>ADXL375</h3><pre id="jumper-adxl">No samples</pre></article>
-              <article><h3>MMC5983MA · raw magnetic field</h3><pre id="jumper-mag">No samples</pre></article>
-            </div>
-            <p class="hint">Magnetometer readings are raw counts, not a heading.</p>
-            <p id="jumper-capture" class="jumper-record">Capture: --</p>
-            <pre id="jumper-counters" class="jumper-record">Counts / loss: --</pre>
-            <pre id="jumper-events" class="jumper-record" aria-label="Jumper recent events"></pre>
-            <fieldset id="jumper-settings">
-              <legend>Optional settings</legend>
-              <p class="hint">J5 position servo · LOCK 70° · PULL 170° · LAUNCH 110° (requires the Scout firmware update). Shaft angles are not measured.</p>
-              <div class="jumper-profile-grid">
-                <label>Servo model / source<input id="jumper-servo_model" type="text" size="1" maxlength="80" autocomplete="off"></label>
-                <label>Motor direction<select id="jumper-motor_direction"><option value="">Unset</option><option value="1">+1</option><option value="-1">−1</option></select></label>
-                <label>Encoder sign<select id="jumper-encoder_sign"><option value="">Unset</option><option value="1">+1</option><option value="-1">−1</option></select></label>
-                <label>Motor duty (%)<input id="jumper-motor_duty_pct" type="number" min="1" max="100" step="1"></label>
-              </div>
-              <p class="hint">No count target, timer or stall stop. ACK confirms command handling and output state; it does not measure mechanism movement.</p>
-              <button id="jumper-configure" type="button" disabled>APPLY SETTINGS</button>
-            </fieldset>
+          <summary>V22 sensors</summary>
+          <div class="operation-detail-body">
+            <pre id="jumper-readings" class="jumper-record"></pre>
+            <p class="hint">Align the Scout with the rover and hold still for 3 s. Calibration resets the origin and clears onboard jump history. Servo readings show the commanded angle.</p>
           </div>
         </details>
+        <section class="scout-plot" aria-label="Scout attitude and estimated trajectory">
+          <header>
+            <h3>SCOUT PATH</h3>
+            <span id="jumper-mode">WAITING</span>
+            <button type="button" id="jumper-view" aria-pressed="false" title="Toggle 3D and top view">3D</button>
+          </header>
+          <canvas id="jumper-plot" role="img" aria-label="Scout heading, elevation and predicted path"></canvas>
+          <div class="scout-key"><span>Start</span><span>Estimate</span><span>Landing</span></div>
+          <p id="jumper-landing">Waiting for live Scout data</p>
+          <dl>
+            <div><dt>RANGE</dt><dd id="jumper-range">—</dd></div>
+            <div><dt>PEAK</dt><dd id="jumper-peak">—</dd></div>
+            <div><dt>TIME</dt><dd id="jumper-time">—</dd></div>
+          </dl>
+          <footer>From calibration · X forward · Y right · Z up</footer>
+        </section>
       </section>
     </section>
     <div class="telemetry-column">

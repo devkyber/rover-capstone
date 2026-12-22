@@ -46,6 +46,7 @@ from rover_interfaces.msg import WheelStates
 
 from . import websocket
 from .station_autonomy import AutonomyRelay
+from .station_scout import ScoutRelay
 
 # Measurement size of each ESKF update: the expected mean NIS (chi-square dof).
 NIS_DOF = {"wheel": 3, "zupt": 3, "zaru": 3, "gravity": 3, "mag": 1}
@@ -117,6 +118,7 @@ class StationLink(Node):
         self._recorder_at = -1e9
         self._drive_zero_sent = False
         self.autonomy = AutonomyRelay(self, self._broadcast)
+        self.scout = ScoutRelay(self, self._broadcast)
 
         link = self
 
@@ -324,27 +326,19 @@ class StationLink(Node):
         }
         out.update(est)
         out["nav"] = self.autonomy.telemetry_fields()
+        out["jumper"] = self.scout.telemetry()
         return out
 
     def _publish_telemetry(self):
         text = json.dumps(self._telemetry(), separators=(",", ":"))
-        with self._lock:
-            clients = list(self._stations)
-        for ws in clients:
-            try:
-                ws.send(text)
-            except OSError:
-                ws.close()
+        self._broadcast(text, telemetry=True)
 
     # ── commands ──────────────────────────────────────────────────────
-    def _broadcast(self, text):
+    def _broadcast(self, text, *, telemetry=False):
         with self._lock:
             clients = list(self._stations)
-        for ws in clients:
-            try:
-                ws.send(text)
-            except OSError:
-                ws.close()
+        for writer in clients:
+            writer.post(text, telemetry=telemetry)
 
     def _drive(self, forward, turn, side):
         zero = forward == 0.0 and turn == 0.0 and side == 0.0
@@ -409,7 +403,7 @@ class StationLink(Node):
             if text:
                 self.event(text)
         elif kind == "jumper":
-            self.event(f"{kind}: not available on the capstone stack yet")
+            self.scout.handle(ws, msg, self._cmd["estop"])
 
     # ── sockets ───────────────────────────────────────────────────────
     def _handle(self, sock):
@@ -448,10 +442,11 @@ class StationLink(Node):
 
     def _serve_control(self, ws):
         self.event("Station control connected")
-        ws.send(json.dumps(self._hello()))
+        ws.send(json.dumps(dict(self._hello(), scout=self.scout.open(ws))))
         self.autonomy.on_connect(ws.send)
+        writer = websocket.ControlWriter(ws)
         with self._lock:
-            self._stations.add(ws)
+            self._stations.add(writer)
         try:
             while True:
                 text = ws.recv()
@@ -462,7 +457,9 @@ class StationLink(Node):
                     self._on_message(ws, msg)
         finally:
             with self._lock:
-                self._stations.discard(ws)
+                self._stations.discard(writer)
+            writer.stop()
+            self.scout.close(ws)
             self.event("Station control disconnected")
 
     def destroy_node(self):

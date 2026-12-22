@@ -16,7 +16,7 @@ velocity on `/cmd_vel/nav`. The same launch file runs on the vehicle
 | 2 | Nav2 `controller_server` | The limited-steering profile uses Regulated Pure Pursuit to turn toward the path and advance. The Omni MPPI profile scores steering effort through `SwerveSteerCritic`. | `axis_controller.yaml`, `nav2.yaml` |
 | 2 | Nav2 `behavior_server`, `bt_navigator` | Recoveries (clear costmaps, wait, back up) in Nav2's replanning tree with this rover's recovery timing ([Recoveries](#recoveries)) | `rover_autonomy/behavior_trees/navigate_rover.xml` |
 | 2 | `velocity_smoother` | Limits acceleration so the steering servos can keep up | same |
-| 2 | `collision_monitor` | Last check on the raw scan and the depth obstacles: limits any motion that would bring the footprint into an obstacle within 1.2 s ("approach"), 60 % speed with anything inside a 0.40 m square (was 40 % inside 0.55 m, which capped the rover at 0.06 m/s in any furnished room) | same |
+| 2 | `collision_monitor` | Checks the requested motion against the current footprint, scan and enabled depth observations. The approach horizon is set in [nav2.yaml](../ros2_ws/src/rover_autonomy/config/nav2.yaml). The fixed square slowdown was removed. | same |
 | 2 | `escape` | Unsticks the rover when Nav2 cannot: wedged, or its own cell lethal ([Recoveries](#recoveries)) | `escape_node.py`, `escape.py` |
 | 1 | `scan_upright` | Publishes the navigation scan in `laser_upright` on `/scan_upright` and holds scans while the rover turns over | `rover_autonomy/scan_upright.py` |
 | 3 | `depth_obstacles` | D455 depth image → obstacles below the scan plane and drop edges, as point clouds in `base_link` | `rover_autonomy/config/depth.yaml` |
@@ -66,12 +66,15 @@ and collision monitor also receive closer returns through `/scan_upright`.
 | Argument | Vehicle | `nav2.yaml` | Why |
 |---|---|---|---|
 | `axis_motion` | automatic for limited steering | false in standalone autonomy launch | Regulated Pure Pursuit drives arcs; `escape` passes every command through `limit_twist` (`rover_core/swerve.py`) with the wheel limits from `drive.launch.py`, so an arc tighter than about 0.65 m radius is eased wider and a diagonal outside ±15° of the body axis or of sideways moves to the nearest reachable direction. Past 0.45 rad of heading error it turns in place. The drive applies the same limit to operator commands. Before 2026-12-10 the commands were split into separate turn and drive phases, which stopped the rover between them. |
-| `use_depth_costmap` | false | true | When true, the D455 supplies obstacle marks to both costmaps and Collision Monitor, clearing from `camera_link`. Off on the vehicle: on the reflective lab floor the marks did not clear and left no plannable floor (2026-12-09, 2026-12-10), and the low inverted mount sees almost no floor. |
-| `footprint_padding` | 0.02 | 0.02 | |
-| `local_inflation` / `global_inflation` | 0.45 / 0.5 m | 0.5 / 0.6 m | 0.5 / 0.6 left no plannable floor between the chair legs, cables and bags of the lab; 0.35 / 0.4 without padding scraped walls 63 times in the lab simulation |
+| `use_depth_costmap` | true | true | Includes D455 observations in the costmaps and collision monitor. |
+| `footprint_padding` | 0 | 0.02 m | The vehicle uses the configured tyre envelope. |
+| `local_inflation` / `global_inflation` | `footprint` | 0.5 / 0.6 m | The vehicle uses the larger half extent plus padding for centre-cell planning. Explicit numeric overrides are total radii. |
 
-`sim/run_scenarios.sh` with `SIM_PROFILE=vehicle` runs the simulator with
-the same arguments.
+[Vehicle launch](../ros2_ws/src/rover_drive/launch/drive.launch.py) and
+[Nav2 launch](../ros2_ws/src/rover_autonomy/launch/autonomy.launch.py) own
+these defaults. The historical `SIM_PROFILE=vehicle` uses older settings.
+The tighter planner and removal of the fixed slowdown have no on-vehicle
+clearance or stopping-distance validation.
 
 First autonomous runs, 2026-12-09, lab, 100 mm wheels, LiDAR-only Nav2
 (`logs/vehicle_runs/20261209-205043_boot`, `sim/analyze_run.py`): 242 s of
@@ -337,10 +340,8 @@ round is clear costmaps away from the rover, wait 5 s, back up 0.30 m.
   Clearing everything made the rover push into the tray end for four minutes
   in simulation.
 
-- Back up at 0.10 m/s with 20 s allowed. The collision monitor slows
-  everything (to 40 % at the time, 60 % now) when something is close, which is exactly
-  where recoveries run, so the stock 0.05 m/s backup moved 2 cm/s and always
-  hit its 10 s limit.
+- Back up at 0.10 m/s with 20 s allowed. In the earlier simulation the
+  fixed slowdown cut the stock backup to 2 cm/s, exhausting its 10 s limit.
 - No spin. The LiDAR already sees all around, so turning on the spot shows
   nothing new, and right after the costmaps were cleared a spin swung a
   corner into a door jamb in simulation.

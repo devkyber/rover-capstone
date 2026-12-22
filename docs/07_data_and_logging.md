@@ -47,6 +47,28 @@ Raw colour images are never in the bag (1280×800 RGB is about 90 MB/s); the
 colour camera is kept as video. Measured 2026-12-09 with the rover still and
 no depth: about 0.25 MB/s uncompressed (11 s, 4,326 messages, 2.8 MB).
 
+### Scout data
+
+The capstone bag records `/scout/status`, `/scout/result` and `/scout/raw`
+when the [V22 bridge](01_architecture.md#v22-scout-transport) is running.
+NEW RUN rotates the bag and STOP LOG ends capture without disconnecting
+the device. Raw capture is stored in the bag, with no independent file
+writer on the control path. Control and keepalive requests are excluded.
+
+Each raw JSON record contains the device ID, session, Jetson receipt
+times, queue drop count and verified decoded board frame before model
+processing. The board sequence and board clock are local to the device.
+For `v22-exec/2` the frame carries current sensor readings and onboard
+estimates. There is no continuous IMU sample block. Monitor the boot ID
+across reconnects. The board keeps up to four jumps in RAM until reboot
+or a new calibration. The legacy `v22-exec/1` IMU rows contain the board
+microsecond tick, idle flag, acceleration in g and angular velocity in
+degrees per second, each in XYZ order. The field long-run recorder
+[does not subscribe to these topics](03_setup.md#scout-in-the-existing-station).
+Use session boundaries, sequence gaps, `imu_gap` and queue drops when
+checking continuity. A live connection does not prove that a run recorded
+every sample.
+
 ### Event clips
 
 `clip_recorder` keeps the last 30 s of D455 depth (thinned to 5 Hz) and

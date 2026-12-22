@@ -47,6 +47,7 @@ TOPICS = [
     "/local_costmap/published_footprint", "/cmd_vel_nav", "/cmd_vel_smoothed", "/cmd_vel/autonomy_selected",
     "/cmd_vel/teleop", "/cmd_vel/nav", "/cmd_vel/escape", "/rover/escape_event", "/rover/clip_event",
     "/rover/estop", "/rover/manual_inverted",
+    "/scout/status", "/scout/result", "/scout/raw",  # never replay input or keepalive
     # autonomy (rover_autonomy) and simulation truth (rover_sim), when running
     "/map", "/plan", "/rover/decision", "/rover/mission_status", "/rover/mission/command",
     "/sim/ground_truth", "/sim/status", "/sim/world", "/sim/flip", "/rover/depth_status",

@@ -72,6 +72,15 @@ def generate_launch_description():
         autonomy = os.path.join(get_package_share_directory("rover_autonomy"), "launch", "autonomy.launch.py")
     except LookupError:
         autonomy = None
+    scout_nodes = []
+    try:
+        get_package_share_directory("rover_scout")
+    except LookupError:
+        pass  # Layer 0 also runs in a workspace without the Scout package.
+    else:
+        scout_nodes.append(Node(
+            package="rover_scout", executable="scout_bridge", name="scout_bridge",
+            parameters=[cfg], output="screen", condition=IfCondition(LaunchConfiguration("use_scout"))))
     return LaunchDescription([
         SetEnvironmentVariable("FASTRTPS_DEFAULT_PROFILES_FILE", os.path.join(os.path.dirname(cfg), "fastdds_udp.xml")),
         # numpy's OpenBLAS busy-waits its worker threads between the estimator's
@@ -81,6 +90,7 @@ def generate_launch_description():
         DeclareLaunchArgument("use_imu", default_value="true"),
         DeclareLaunchArgument("use_lidar", default_value="true"),
         DeclareLaunchArgument("use_camera", default_value="true"),
+        DeclareLaunchArgument("use_scout", default_value="true"),
         DeclareLaunchArgument("use_autonomy", default_value="true"),
         DeclareLaunchArgument("axis_motion", default_value="true" if limited_steering else "false"),
         DeclareLaunchArgument("map", default_value=""),   # saved map: localise on it (docs/06)
@@ -88,20 +98,15 @@ def generate_launch_description():
         # cleared (2026-12-09, 2026-12-10); back on with drops off, 2-of-3 frame
         # persistence and view clearing (depth.yaml, depth_filter.view_clear).
         DeclareLaunchArgument("use_depth_costmap", default_value="true"),
-        # Cluttered lab (2026-12-09): with inflation 0.5/0.6 the chair legs, cables and
-        # bags left no plannable floor ("start in lethal space"); 0.35/0.4 without
-        # padding scraped walls 63 times in the lab simulation. 0.45/0.5 with 0.02
-        # padding: 2 contacts in exploration, go-and-return passed (sim, 2026-12-09).
-        # Vehicle, 2026-12-10: with the swept footprint and 0.02 padding a 0.7 m door had
-        # no plannable cell; it passed with the straight-tyre footprint and no padding.
-        # 0.4/0.45 is not yet tried on the vehicle as a default.
+        # Use the actual footprint for both costmaps without an extra cost band.
         DeclareLaunchArgument("footprint_padding", default_value="0.0"),
-        DeclareLaunchArgument("local_inflation", default_value="0.4"),
-        DeclareLaunchArgument("global_inflation", default_value="0.45"),
+        DeclareLaunchArgument("local_inflation", default_value="footprint"),
+        DeclareLaunchArgument("global_inflation", default_value="footprint"),
         Node(package="rover_drive", executable="drive_node", name="drive",
              parameters=[cfg], output="screen"),
         Node(package="rover_drive", executable="station_link", name="station_link",
              parameters=[cfg], output="screen"),
+        *scout_nodes,
         Node(package="rover_drive", executable="video_link", name="video_link",
              parameters=[cfg], output="screen", condition=IfCondition(use_camera)),
         Node(package="rover_drive", executable="run_recorder", name="run_recorder",

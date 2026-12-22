@@ -438,7 +438,7 @@ collision_monitor:
     # corner in the warehouse simulation). "approach" limits only the motions
     # that would touch something within time_before_collision, so escape moves
     # still work.
-    polygons: ["FootprintApproach", "PolygonSlow"]
+    polygons: ["FootprintApproach"]
     # Humble obtains the approach polygon from the local costmap, with its padding.
     FootprintApproach:
       type: "polygon"
@@ -451,19 +451,6 @@ collision_monitor:
       time_before_collision: 1.2
       simulation_time_step: 0.1
       max_points: 3
-      visualize: False
-      enabled: True
-    PolygonSlow:                     # anything inside: 60 % speed
-      # Was +-0.55 m at 40 %: in a cluttered room something is always that
-      # close, so every command was cut to 0.4 x 0.15 = 0.06 m/s, the mean
-      # speed of the rover (0.052) and of the simulator (0.061-0.068) on
-      # 2026-12-09/10. 0.40 m leaves 14-19 cm around the tyre box; the
-      # "approach" polygon still stops motion into anything within 1.2 s.
-      type: "polygon"
-      points: [0.40, 0.40, 0.40, -0.40, -0.40, -0.40, -0.40, 0.40]
-      action_type: "slowdown"
-      max_points: 3
-      slowdown_ratio: 0.6
       visualize: False
       enabled: True
     observation_sources: ["scan", "depth"]

@@ -77,11 +77,15 @@ def _nodes(context):
     # use_depth_costmap:=false keeps the D455 out of Nav2 (costmaps and the
     # collision monitor); depth_obstacles still runs and is recorded.
     depth_on = {"depth_layer.enabled": ParameterValue(LaunchConfiguration("use_depth_costmap"), value_type=bool)}
-    # Clearance overrides (defaults = nav2.yaml, the simulated values); the vehicle
-    # passes smaller ones for a cluttered lab (drive.launch.py).
+    # SmacPlanner2D searches centre cells. Keep a body-sized exclusion even
+    # when the vehicle requests no additional cost band. Numeric simulation
+    # overrides still specify the total radius in metres.
     def clearance(which):
-        return {"footprint_padding": ParameterValue(LaunchConfiguration("footprint_padding"), value_type=float),
-                "inflation_layer.inflation_radius": ParameterValue(LaunchConfiguration(which), value_type=float)}
+        padding = float(LaunchConfiguration("footprint_padding").perform(context))
+        value = LaunchConfiguration(which).perform(context)
+        radius = max(recovery_size["half_length"], recovery_size["half_width"]) + padding
+        return {"footprint_padding": padding,
+                "inflation_layer.inflation_radius": radius if value == "footprint" else float(value)}
     return [
         OpaqueFunction(function=_slam_and_mission, args=[slam]),
         Node(package="nav2_controller", executable="controller_server", output="screen",

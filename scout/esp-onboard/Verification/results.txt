@@ -1,0 +1,48 @@
+ESP32-S3 application image
+Sketch uses 995454 bytes (75%) of program storage space. Maximum is 1310720 bytes.
+Global variables use 71740 bytes (21%) of dynamic memory, leaving 255940 bytes for local variables. Maximum is 327680 bytes.
+File size: 995600 (bytes)
+Flash size: 4MB
+Checksum: 0x81 (valid)
+Validation hash: b42b0b930502cfd5da2bbc996595980461ac79820bf94b9f06f8b758d49355f7 (valid)
+......
+----------------------------------------------------------------------
+Ran 6 tests in 0.004s
+
+OK
+PASS relative pose, calibration, vertical, either end, phase, bouncing, expiry, gaps and clock wrap
+PASS 731 knots, Python parity, multi-hop frame, freeze, invalid samples, history, wrap. LocalFlight=4768 bytes
+PASS V22B100L80 synthetic USB packets, P/H/R/C pulse widths, legacy S rejection, replay and freshness, DC independence, signed coast counts, servo exclusion, timeouts, wrap, stalls, fault handling.
+PASS low-power probe, static/reference inputs, sampled transitions, idle telemetry, all outputs inactive
+PASS isolated sampler: heading 31.94 deg, retained 5.940 m, no client or output, 3037 bytes with 900 byte prefix
+PASS host-only .ino integration, PCNT assignments, SPI frame and 28 fields, P/H/R/C duty and angle, STOP and timeout, concurrent DC, fault/USB/ADC/LEDC cutoffs.
+PASS no auto-start, USB-only provisioning, longest AP credentials, SOF/VBUS veto and clear
+PASS no boot or delayed zero, retired Z, 800 ms Lock only, stable last 150 ms, abort, write fault and other servo positions
+PASS USB interrupted starts, signed coast/reversal, restart, release failure, repeat and post-release unwind
+PASS interrupted load, encoder loss, discontinuity, new Lock reference and invalid observation handling
+PASS wide counts and timestamps, USB 168 bytes, signed Wi-Fi 1006 bytes before reserved headroom
+PASS pending USB load observed over signed Wi-Fi and frozen counts retained through 80-degree Lock
+wheel progress        RUN     elapsed_ms=300 pwm_steps=291 count=58
+wheel brief_wake      RUN     elapsed_ms=300 pwm_steps=291 count=58
+wheel mcu_sleep_low   IO      elapsed_ms=6 pwm_steps=0 count=0
+wheel write_failed    IO      elapsed_ms=11 pwm_steps=0 count=0
+wheel held_fault      DRIVER  elapsed_ms=3 pwm_steps=0 count=0
+wheel fault_in_run    DRIVER  elapsed_ms=20 pwm_steps=9 count=2
+wheel sleep_open      WSTALL  elapsed_ms=131 pwm_steps=120 count=0
+wheel pwm_open        WSTALL  elapsed_ms=131 pwm_steps=120 count=0
+wheel insufficient    WSTALL  elapsed_ms=131 pwm_steps=120 count=0
+wheel few_counts      WSTALL  elapsed_ms=143 pwm_steps=132 count=3
+loader progress        RUN     elapsed_ms=300 pwm_steps=291 count=58
+loader brief_wake      RUN     elapsed_ms=300 pwm_steps=291 count=58
+loader mcu_sleep_low   IO      elapsed_ms=6 pwm_steps=0 count=0
+loader write_failed    IO      elapsed_ms=11 pwm_steps=0 count=0
+loader held_fault      DRIVER  elapsed_ms=3 pwm_steps=0 count=0
+loader fault_in_run    DRIVER  elapsed_ms=20 pwm_steps=9 count=2
+loader sleep_open      LSTALL  elapsed_ms=131 pwm_steps=120 count=0
+loader pwm_open        LSTALL  elapsed_ms=131 pwm_steps=120 count=0
+loader insufficient    LSTALL  elapsed_ms=131 pwm_steps=120 count=0
+loader few_counts      LSTALL  elapsed_ms=143 pwm_steps=132 count=3
+PASS signed handshake, wrong-key rejection, onboard pose, 3 s calibration
+PASS lock zero, two motor segments, frozen estimate, no fictitious takeoff
+PASS disconnected sampling, signed history across sessions and no automatic restart
+PASS operator timeout, USB veto while moving, disconnect, no replay

@@ -1,0 +1,81 @@
+{
+  "date": "2026-12-17",
+  "time_origin": "Forward command, pauses retained. External clock estimated by motion alignment.",
+  "units": "Planar net displacement (odometry, m), body pitch (deg). Neither ground truth travel nor slope angle.",
+  "new_comparison": [
+    0,
+    3,
+    2
+  ],
+  "original_corrected": [
+    0,
+    1,
+    2
+  ],
+  "runs": [
+    {
+      "design": "Straight",
+      "spec": "4 mm   /   50 lugs",
+      "video_zero_estimated_KST": "2026-12-17T06:57:46.930+09:00",
+      "start_KST": "2026-12-17T06:57:45.232+09:00",
+      "end_KST": "2026-12-17T06:57:56.389+09:00",
+      "video_trim_s": [
+        0,
+        9.459348000000318
+      ],
+      "missing_at_start_s": 1.6977079999996931,
+      "distance_8s": 0.5640625877510521,
+      "distance_end": 0.7373194716178829,
+      "pitch_8s": -28.728109911399653,
+      "pitch_end": -34.19
+    },
+    {
+      "design": "Tall",
+      "spec": "8 mm   /   28 lugs",
+      "video_zero_estimated_KST": "2026-12-17T07:39:00.510+09:00",
+      "start_KST": "2026-12-17T07:39:16.732+09:00",
+      "end_KST": "2026-12-17T07:39:27.236+09:00",
+      "video_trim_s": [
+        16.221999999999998,
+        26.726
+      ],
+      "missing_at_start_s": 0,
+      "distance_8s": 0.5495253959737108,
+      "distance_end": 0.6950575365076528,
+      "pitch_8s": -36.422899631916195,
+      "pitch_end": -47.98
+    },
+    {
+      "design": "Shaped",
+      "spec": "4 mm   /   50 lugs",
+      "video_zero_estimated_KST": "2026-12-17T07:58:44.790+09:00",
+      "start_KST": "2026-12-17T07:58:43.968+09:00",
+      "end_KST": "2026-12-17T07:58:52.815+09:00",
+      "video_trim_s": [
+        0,
+        8.025000000000091
+      ],
+      "missing_at_start_s": 0.821999999999889,
+      "distance_8s": 0.6256912044453329,
+      "distance_end": 0.6860424075298295,
+      "pitch_8s": -32.68450181686491,
+      "pitch_end": -33.62
+    },
+    {
+      "design": "Tall",
+      "spec": "8 mm   /   28 lugs",
+      "video_zero_estimated_KST": "2026-12-17T08:30:07.920+09:00",
+      "start_KST": "2026-12-17T08:30:09.365+09:00",
+      "end_KST": "2026-12-17T08:30:18.622+09:00",
+      "video_trim_s": [
+        1.4458349999999882,
+        10.702541999999994
+      ],
+      "missing_at_start_s": 0,
+      "distance_8s": 0.5551664399586889,
+      "distance_end": 0.6437967858259549,
+      "pitch_8s": -33.91128844630019,
+      "pitch_end": -35.02
+    }
+  ]
+}

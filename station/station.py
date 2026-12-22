@@ -16,6 +16,7 @@ receiver and sensor preview are not part of this vehicle.
 """
 import argparse
 import functools
+import final_api
 import http.client
 import http.server
 import json
@@ -46,7 +47,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     # browser problem shows in this terminal (Safari has no remote console).
     _seen = {}
 
+    def do_OPTIONS(self):
+        if self.path == final_api.ENDPOINT:
+            return final_api.handle(self)
+        self.send_error(404)
+
     def do_POST(self):
+        if self.path == final_api.ENDPOINT:
+            return final_api.handle(self)
         if self.path != "/client-log":
             self.send_error(404)
             return
@@ -109,6 +117,7 @@ def main():
     if not args.no_browser:
         webbrowser.open(url)
     try:
+        server.rover = args.rover
         server.serve_forever()
     except KeyboardInterrupt:
         pass

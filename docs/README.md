@@ -15,6 +15,7 @@ jump to the page that owns the fact you need.
 | 08 | [Plan and decisions](08_plan.md) | Baseline scope, build order, decisions taken and still open |
 | 09 | [Simulation](09_simulation.md) | Software-in-the-loop: our code against a simulated chassis and sensors, scored scenarios |
 | 10 | [Research review](10_research_review.md) | Published work and fielded robots against this stack: 12 ranked improvements with sources and code locations (2026-12-10) |
+| 11 | [Project handoff](11_handoff.md) | Source branches, field and test status, presentation and data inventory |
 
 ## Where each fact lives
 
@@ -31,7 +32,7 @@ jump to the page that owns the fact you need.
 | Simulation noise and truth | `rover_sim/config/sim.yaml`; worlds in `rover_sim/worlds/`; explained in [09](09_simulation.md) |
 | Pin-level wiring | [02 Hardware](02_hardware.md) |
 | PDB schematic, BOM, Pico pinout | [PCB repository](https://github.com/devkyber/PCB/blob/main/projects/rover-pdb/README.md) |
-| Scout device protocol | devkyber/Rover `docs/13_scout_integration.md` until the Scout bridge moves here |
+| V22 Scout | [Test guide and firmware](../scout/README.md), [connection and controls](03_setup.md#v22-scout), [ROS transport](01_architecture.md#v22-scout-transport), [recording](07_data_and_logging.md#scout-data), [client source](../ros2_ws/src/rover_scout/SOURCE.md) |
 | Decisions and open questions | [08 Plan](08_plan.md) |
 
 ## Relationship to devkyber/Rover

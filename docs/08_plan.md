@@ -1,7 +1,7 @@
 # Plan and decisions
 
-As of 2026-12-10. Update this page when a decision is made or an open
-question is answered.
+Baseline as of 2026-12-10. See the [V22 Scout update](#v22-scout-update)
+for the 2026-12-17 change to manual Scout control.
 
 ## Baseline scope
 
@@ -14,7 +14,7 @@ In the baseline:
   encoders, motor current, visual odometry and LiDAR.
 - SLAM Toolbox map, Nav2 navigation with obstacle avoidance.
 - D455 live video to the Station.
-- Scout communication with raw data recording.
+- Scout communication, manual control and raw data recording.
 - Battery reading from the Pico.
 - `rover_interfaces` contracts, geometry-only world model, simple behaviour
   tree, decision logging.
@@ -50,9 +50,9 @@ Each step ends in something that can be run and checked on its own.
 | Flip state | Selects frames and signs only; never stops wheels |
 | Pico | Battery measurement only; no deadman |
 | Camera | D455 only; B0201 removed |
-| Scout | Communication and raw data only |
+| Scout | [V22 bridge and manual control](#v22-scout-update) |
 | Autonomy | Layered, fixed message contracts, pluggable assessors |
-| Recording | rosbag2 MCAP + zstd per run, Scout raw files, manifest |
+| Recording | rosbag2 MCAP + zstd per run, including [Scout data](07_data_and_logging.md#scout-data), and manifest |
 | Compute | New Jetson Orin Nano Super board, old vehicle's NVMe SSD moved over ([03](03_setup.md#moving-the-old-ssd-to-the-new-jetson)) |
 | DYNAMIXEL IDs | Drive FL 3, FR 4, RL 2, RR 1; steering FL 7, FR 8, RL 6, RR 5 (`rover_drive/config/rover.yaml`) |
 | Command loss | drive_node stops the wheels when operator commands stop for `teleop_timeout_s`, as it already did for autonomy ([06](06_autonomy.md)) |
@@ -68,6 +68,49 @@ Each step ends in something that can be run and checked on its own.
 | Breakout supply: 3.3 V direct or 5 V regulator | Which header pin feeds it |
 | Visual odometry: Isaac ROS Visual SLAM or RTAB-Map | CPU/GPU load and Humble support on the Orin Nano |
 | Autonomy differentiator | On hold |
+
+## V22 Scout update
+
+The operator confirmed that the board firmware is installed and asked for
+reliable Station control. The [client](../ros2_ws/src/rover_scout/SOURCE.md)
+supersedes the old Rover v12 integration here. Keep one Jetson process
+for S1 and one active hold. Restore observation
+after a transport failure. Only a new press may start another operation.
+The bridge starts by default with the vehicle launch when installed.
+
+The [transport](01_architecture.md#v22-scout-transport), [controls](03_setup.md#v22-scout)
+and [raw recording](07_data_and_logging.md#scout-data) are implemented locally.
+Humble tests used fake peers. The browser test connected through the real
+Station WebSocket and ROS nodes to a signed, loopback TCP peer. It covered
+hold and release, a dropped link during a hold, recovery, explicit disconnect,
+monitor mode and recording.
+
+In the 2026-12-17 local test, all nine forced interruptions recovered
+automatically. The bridge reported 0.525–0.550 s from RETRY to a fresh
+status on loopback. The bag contained 462 verified frames and 1,848 fake
+IMU samples with no in-session sequence gaps or queue drops. This excludes
+time offline and does not measure Wi-Fi range or field recovery time.
+
+On 2026-12-17 the [bridge and gateway](03_setup.md#scout-in-the-existing-station)
+were enabled on the Jetson alongside the active long-run stack. The existing
+Station dashboard received signed `v22-exec/2` data from one Scout through
+the gateway on the Rover LAN. The drive service was restarted once while
+parked with E-STOP active to rebind ROS after the network switch. This
+split the drive recording. Only the Scout services were updated.
+
+In one 75 s idle trial, Jetson ping loss was 0/300 to the router and
+41/300 to S1. The Station relay reported ONLINE for 82.97% of updates,
+with four losses and automatic recovery. A separate 110 s observation
+without extra ping traffic reported 71.90% ONLINE with six losses.
+The ESP32 boot ID stayed the same across observed reconnects. The cause
+of the radio interruptions is unresolved. Estimator and control checks
+with a simulated peer do not qualify the physical vehicle for motion.
+
+Open on the vehicle: verify wireless stability, calibration, trajectory
+accuracy, latency under camera and navigation load, and board stop
+behaviour. Check status first. Motion tests require a specific operator
+request. Predictions stay out of the map until the origin and frame
+conversion are validated.
 
 ## Vehicle runs with Ø200 wheels (2026-12-10)
 

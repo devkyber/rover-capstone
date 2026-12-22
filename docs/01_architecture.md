@@ -54,6 +54,7 @@ flowchart LR
       SW -- "/rover/wheel_commands" --> DXL
       PICO["pico_battery"] -- "/battery" --> BR
       SCOUT["scout_bridge"] -- "raw records, /scout/*" --> BAG["rosbag2 recorder"]
+      BR <-->|"Scout commands, status and results"| SCOUT
       BR["station_link (WebSocket :8000)"]
     end
     Station["Laptop Station (browser)"] <-- "WebSocket" --> BR
@@ -66,10 +67,32 @@ operator can always take over.
 
 What exists now (2026-12-09): the cmd mux and swerve controller live inside
 `drive_node` (`/cmd_vel/teleop` wins for 1 s over `/cmd_vel/nav`); the
-D455 IMU and visual odometry are not used; there is no `scout_bridge` yet.
+D455 IMU and visual odometry are not used. The V22 bridge was added later.
 Layers 2–4 are `rover_autonomy` (slam_toolbox, Nav2 and `mission_node`,
 [06](06_autonomy.md)). `rover_sim` replaces the servos and sensors with
 models so the same nodes run without the vehicle ([09](09_simulation.md)).
+
+## V22 Scout transport
+
+[Station relay](../ros2_ws/src/rover_drive/rover_drive/station_scout.py)
+and [bridge](../ros2_ws/src/rover_scout/rover_scout/bridge.py) communicate
+locally using volatile JSON `std_msgs/String` messages. The relay never imports
+the device client. The vehicle launch tolerates an absent bridge. The simulator
+launch does not start it.
+
+| Direction | Contract |
+|---|---|
+| Browser to relay | Existing `/control` WebSocket, `type=jumper`, `api=v22`, target, session, increasing request ID, action and echoed bridge timestamp |
+| Relay to bridge | `/scout/command` carries press, KEEP and END in order with a server-assigned socket ID. The same request ID identifies a hold until release. |
+| Bridge to relay | `/scout/status` feeds `telemetry.jumper.scouts`. `/scout/result` becomes `jumper_result` for the original socket identity and request. |
+| Bridge to board | One authenticated V22X1 TCP worker per Scout. Only the bridge owns the socket. It polls without a browser and sends keepalives only for active output. |
+
+The bridge consumes the rover E-STOP and fresh drive status. New positive
+control requires fresh input from the owning socket. The echoed monotonic
+timestamp limits how long delayed traffic can extend a hold. A blocked
+viewer has its own writer and only one pending telemetry sample. The
+bridge records full [Scout data](07_data_and_logging.md#scout-data)
+separately from browser summaries. See [connection limits](03_setup.md#v22-scout).
 
 ## Frame tree
 

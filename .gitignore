@@ -1,11 +1,15 @@
 # credentials and private material
 *.local.md
 private/
+v22.key
 
 # ROS 2 workspace outputs
 ros2_ws/build/
 ros2_ws/install/
 ros2_ws/log/
+/build/
+/install/
+/log/
 
 # recordings stay on the vehicle or the data drive, not in Git
 runs/
