@@ -1,0 +1,4 @@
+<library path="rover_route">
+  <class name="rover_route::ScanLayer" type="rover_route::ScanLayer" base_class_type="nav2_costmap_2d::Layer"/>
+  <class name="rover_route::DepthLayer" type="rover_route::DepthLayer" base_class_type="nav2_costmap_2d::Layer"/>
+</library>

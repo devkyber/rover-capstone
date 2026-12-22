@@ -9,7 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
-SKIP = {"build", "install", "log", ".git", "node_modules"}
+SKIP = {"build", "install", "log", "logs", "private", ".git", "node_modules"}
 
 
 def anchors(path):
@@ -25,7 +25,7 @@ def anchors(path):
 def main():
     bad = []
     for md in ROOT.rglob("*.md"):
-        if SKIP & set(md.relative_to(ROOT).parts):
+        if md.name.endswith(".local.md") or SKIP & set(md.relative_to(ROOT).parts):
             continue
         in_code = False
         for n, line in enumerate(md.read_text(encoding="utf-8").splitlines(), 1):

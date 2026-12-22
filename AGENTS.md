@@ -22,3 +22,6 @@ working tree before editing and preserve unrelated changes.
   package tests after code edits.
 - Operating or deploying to the vehicle needs task authorization; actuator
   motion tests need a specific request.
+- Track each explicit request through implementation, tests and deployment.
+  Tell the operator before changing scope or leaving an item out. Report
+  what is live, staged or still unverified, including any test-only modes.

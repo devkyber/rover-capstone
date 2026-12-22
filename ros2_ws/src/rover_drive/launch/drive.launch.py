@@ -25,7 +25,7 @@ from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
-from rover_drive.controller import SwerveDrive, WheelConfig, steering_limits_required
+from rover_drive.controller import steering_intervals, steering_limits_required
 
 
 def generate_launch_description():
@@ -56,11 +56,7 @@ def generate_launch_description():
                        "wheel_radius": vehicle["wheel_radius"]}
         # Steering intervals as the drive computes them, so autonomy sends only
         # twists the wheels can reach (rover_core/swerve.py limit_twist).
-        limits = SwerveDrive([WheelConfig(name=n, **w) for n, w in vehicle["wheels"].items()],
-                             vehicle["wheel_radius"], vehicle.get("max_drive_raw", 135),
-                             steer_asymmetric_limits=True).geometry
-        autonomy_geometry["steer_geometry"] = json.dumps(
-            [[w.name, w.x, w.y, w.offset, w.steer_min, w.steer_max] for w in limits])
+        autonomy_geometry["steer_geometry"] = json.dumps(steering_intervals(vehicle))
         navigation_scan = PythonExpression(
             ["'/scan_external' if '", use_lidar, "'.lower() in ('true', '1') else '/scan'"])
         if "footprint_half" in vehicle:

@@ -1,5 +1,20 @@
 # Rover Capstone
 
+## Field long-run source snapshot
+
+This branch archives the local `codex/long-run-151147` worktree, based on
+`2998556`, with the field launcher, recovery and terrain helpers, route
+plug-in, tests and Station available in that worktree. Use the
+[main handoff](https://github.com/devkyber/rover-capstone/blob/main/docs/11_handoff.md)
+for the December closeout and the [Scout test guide](https://github.com/devkyber/rover-capstone/tree/main/scout)
+for the V22 integration.
+
+The [evaluation launcher](jetson/long_run_field.launch.py) expects the
+[One hardware runtime](https://github.com/devkyber/rover-capstone/tree/codex/field-one).
+The [field notes](docs/08_plan.md#vehicle-integration--16-december) describe
+the deployment and the flat-lab mode, which disables D455 drop marking.
+This source snapshot does not identify the live Jetson binary.
+
 Flip-tolerant, four-wheel independent-steering rover for the graduation
 capstone. The chassis is symmetric: it detects which face is down and
 drives normally either way up. ROS 2 Humble on a Jetson Orin Nano Super.

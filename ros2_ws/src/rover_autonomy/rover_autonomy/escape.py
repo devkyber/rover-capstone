@@ -152,7 +152,27 @@ def nearest_free(grid, res, origin, pose, max_dist=0.8, lethal=99):
     return math.atan2(math.sin(h), math.cos(h)), float(d[k])
 
 
-def choose_heading(points, half_len, half_wid, margin, limit=0.4, headings=HEADINGS):
+def shorter_slide(remaining, *limits):
+    """Shorten to a newly observed bound, with room for one more update."""
+    if not all(math.isfinite(d) and d > 0 for d in (remaining, *limits)):
+        return 0.
+    room = min(limits)
+    if room >= remaining:
+        return remaining
+    return room - .01 if room >= .04 else 0.
+
+
+def fresh_directions(headings, last_slide, now, goal, pos, yaw):
+    """Prefer another exit after returning to the same odometry position."""
+    if last_slide is None or goal is None or pos is None or yaw is None:
+        return headings
+    stamp, previous, start, direction = last_slide
+    if goal != previous or now - stamp > 20. or math.dist(start, pos) > .12:
+        return headings
+    return tuple(h for h in headings if abs(math.remainder(yaw+h-direction, math.tau)) > math.pi/4)
+
+
+def choose_heading(points, half_len, half_wid, margin, limit=0.4, headings=HEADINGS, *, slide_limit=None):
     """(heading, free distance) with the most room; None if nowhere >= 3 cm."""
     p = np.asarray(points, float).reshape(-1, 2)
     if not len(p):
@@ -162,6 +182,8 @@ def choose_heading(points, half_len, half_wid, margin, limit=0.4, headings=HEADI
     best = None
     for h in headings:
         f = free_distance(p, h, half_len, half_wid, margin, limit)
+        if slide_limit is not None and f >= 0.03:
+            f = min(f, slide_limit(h, f))
         if f < 0.03:
             continue
         score = f + 0.02 * math.cos(h - away)         # tie-break: away from the nearest point

@@ -96,6 +96,11 @@ def _quat_rpy(r, p, y):
             cr * sp * cy + sr * cp * sy, cr * cp * sy - sr * sp * cy)
 
 
+def _imu_from_chassis(rpy_deg):
+    """Inverse of the sensor-to-chassis mount used by the estimator."""
+    return _rot(_quat_rpy(*map(math.radians, rpy_deg))).T
+
+
 class WorldNode(Node):
     def __init__(self):
         super().__init__("sim_world")
@@ -112,6 +117,9 @@ class WorldNode(Node):
         self.slip_sigma = p("slip_sigma", 0.03).value                 # relative speed noise
         self.yaw_slip_sigma = p("yaw_slip_sigma", 0.02).value         # rad/s per m/s
         self.gyro_bias = np.array(p("gyro_bias_dps", [0.6, -0.4, 0.35]).value) * math.pi / 180
+        with open(_share("rover_estimation", "config", "estimation.yaml")) as stream:
+            mount = yaml.safe_load(stream)["estimator"]["ros__parameters"]["imu_rpy_deg"]
+        self.imu_from_chassis = _imu_from_chassis(mount)
         self.gyro_noise = p("gyro_noise_dps", 0.12).value * math.pi / 180
         self.accel_noise = p("accel_noise", 0.03).value
         self.vibration = p("vibration_per_mps", 1.5).value             # m/s^2 rms per m/s
@@ -308,16 +316,16 @@ class WorldNode(Node):
         stamp_ns = self.get_clock().now().nanoseconds
         speed = math.hypot(self.twist[0], self.twist[1])
         vib = self.vibration * speed
+        # Raw MPU messages are in sensor axes. Transform once per FIFO batch.
+        sensor_from_base = self.imu_from_chassis @ _flip_rot(self.axis, self.phi).T
+        axis = np.array([0.0, 1.0, 0.0]) if self.axis == "pitch" else np.array([1.0, 0.0, 0.0])
+        w = sensor_from_base @ (np.array([0.0, 0.0, self.twist[2]]) + axis * self.flip_rate)
+        f = sensor_from_base @ np.array([self.acc_body[0], self.acc_body[1], G])
         for k in range(n):
             t_ns = stamp_ns - (n - 1 - k) * 5_000_000
-            # True rates and specific force in the upright base frame, then into chassis_link.
-            Rt = _flip_rot(self.axis, self.phi).T
-            axis = np.array([0.0, 1.0, 0.0]) if self.axis == "pitch" else np.array([1.0, 0.0, 0.0])
-            w_base = np.array([0.0, 0.0, self.twist[2]]) + axis * self.flip_rate
-            f_base = np.array([self.acc_body[0], self.acc_body[1], G])
-            gyro = Rt @ w_base + self.gyro_bias + self.rng.normal(0, self.gyro_noise, 3) \
+            gyro = w + self.gyro_bias + self.rng.normal(0, self.gyro_noise, 3) \
                 + self.rng.normal(0, 0.02 * vib, 3)
-            acc = Rt @ f_base + self.rng.normal(0, self.accel_noise, 3) + self.rng.normal(0, vib, 3)
+            acc = f + self.rng.normal(0, self.accel_noise, 3) + self.rng.normal(0, vib, 3)
             msg = Imu()
             msg.header.frame_id = "imu_mpu"
             msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(t_ns, 1_000_000_000)

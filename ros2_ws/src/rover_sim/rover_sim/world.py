@@ -103,8 +103,10 @@ class World:
             yaw = math.radians(b[4]) if len(b) > 4 else 0.0
             segs += _polygon(box_corners(cx, cy, w, h, yaw), closed=True)
         self.posts = [tuple(map(float, p)) for p in spec.get("posts", [])]
+        self._post_edges = []
         for cx, cy, r in self.posts:
             n = 16
+            self._post_edges.append(slice(len(segs), len(segs) + n))
             segs += _polygon([(cx + r * math.cos(2 * math.pi * k / n), cy + r * math.sin(2 * math.pi * k / n))
                               for k in range(n)], closed=True)
         self.segments = np.array(segs, dtype=float).reshape(-1, 4)
@@ -149,9 +151,25 @@ class World:
         """First-hit range for rays from origin (x, y) at world angles; inf when none."""
         ox, oy = origin
         dx, dy = np.cos(angles), np.sin(angles)                     # (M,)
-        best, _ = _ray_segments(ox, oy, dx, dy, self.segments)
+        best = self._static_ranges(ox, oy, dx, dy)
         best = np.minimum(best, self._ray_people(ox, oy, dx, dy))
         best[best > max_range] = np.inf
+        return best
+
+    def _static_ranges(self, ox, oy, dx, dy):
+        """Keep the exact polygon intersections. Skip lines missing a post's enclosing disk."""
+        if not self.posts or len(dx) < 128:
+            return _ray_segments(ox, oy, dx, dy, self.segments)[0]
+        walls = self.segments[:self._post_edges[0].start]
+        best, _ = _ray_segments(ox, oy, dx, dy, walls)
+        # Horizontal ray directions are unit vectors (or zero for vertical
+        # beams). Include tangents and both half-lines in this broad phase.
+        for (cx, cy, radius), edges in zip(self.posts, self._post_edges):
+            offset = dx * (cy - oy) - dy * (cx - ox)
+            ids = np.flatnonzero(np.abs(offset) <= abs(radius) + 1e-9)
+            if ids.size:
+                hits, _ = _ray_segments(ox, oy, dx[ids], dy[ids], self.segments[edges])
+                best[ids] = np.minimum(best[ids], hits)
         return best
 
     def _ray_people(self, ox, oy, dx, dy):
@@ -182,32 +200,36 @@ class World:
         best = np.full(len(d), np.inf)
         # Floor (or the bottom of a drop) when the ray goes down.
         down = d[:, 2] < -1e-6
-        with np.errstate(divide="ignore", invalid="ignore"):
-            t_floor = np.where(down, -oz / d[:, 2], np.inf)
-        px, py = ox + d[:, 0] * t_floor, oy + d[:, 1] * t_floor
-        for cx, cy, w, h, yaw, depth in self.drops:
-            inside = down & _in_box(px, py, cx, cy, w, h, yaw)
-            t_floor = np.where(inside, (-depth - oz) / d[:, 2], t_floor)
-        best = np.minimum(best, t_floor)
+        np.divide(-oz, d[:, 2], out=best, where=down)
+        if self.drops:
+            # Only descending rays have a finite floor intersection.
+            floor = np.where(down, best, 0.)
+            px, py = ox + d[:, 0] * floor, oy + d[:, 1] * floor
+            for cx, cy, w, h, yaw, depth in self.drops:
+                inside = down & _in_box(px, py, cx, cy, w, h, yaw)
+                np.divide(-depth - oz, d[:, 2], out=best, where=inside)
         # Tall walls: the horizontal hit, valid while the ray is above the floor.
-        th, _ = _ray_segments(ox, oy, ux, uy, self.segments)
+        th = self._static_ranges(ox, oy, ux, uy)
         tp = self._ray_people(ox, oy, ux, uy)
         for t_h, top in ((th, np.inf), (tp, person_height)):
-            z = oz + slope * t_h
-            ok = np.isfinite(t_h) & (z >= -1e-3) & (z <= top) & (hxy > 1e-6)
+            valid = np.isfinite(t_h) & (hxy > 1e-6)
+            z = oz + np.multiply(slope, t_h, out=np.zeros_like(t_h), where=valid)
+            ok = valid & (z >= -1e-3) & (z <= top)
             best = np.where(ok, np.minimum(best, t_h / np.where(hxy > 0, hxy, 1)), best)
         # Low boxes: side faces, then the top face for rays coming down onto it.
         if len(self.low_segments):
             tl, idx = _ray_segments(ox, oy, ux, uy, self.low_segments)
             hl = np.where(np.isfinite(tl), self.low_heights[np.minimum(idx, len(self.low_heights) - 1)], 0.0)
-            z = oz + slope * tl
-            ok = np.isfinite(tl) & (z >= -1e-3) & (z <= hl) & (hxy > 1e-6)
+            valid = np.isfinite(tl) & (hxy > 1e-6)
+            z = oz + np.multiply(slope, tl, out=np.zeros_like(tl), where=valid)
+            ok = valid & (z >= -1e-3) & (z <= hl)
             best = np.where(ok, np.minimum(best, tl / np.where(hxy > 0, hxy, 1)), best)
             for cx, cy, w, h, yaw, height in self.low:
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    t_top = np.where(down & (oz > height), (height - oz) / d[:, 2], np.inf)
+                if oz > height:
+                    t_top = np.divide(height - oz, d[:, 2], out=np.zeros_like(best), where=down)
                     qx, qy = ox + d[:, 0] * t_top, oy + d[:, 1] * t_top
-                best = np.where(_in_box(qx, qy, cx, cy, w, h, yaw), np.minimum(best, t_top), best)
+                    inside = down & _in_box(qx, qy, cx, cy, w, h, yaw)
+                    best = np.where(inside, np.minimum(best, t_top), best)
         best[best > max_range] = np.inf
         return best
 

@@ -9,7 +9,7 @@ replaced:
 |---|---|---|
 | U2D2 + 8 DYNAMIXEL servos | `SimBus`: same methods as `DxlBus`, one actuator model per servo in raw Protocol 2.0 units | `rover_drive/sim_bus.py`, selected by `port: sim` |
 | Chassis on the floor | Rigid body moved by the wheel readings through `rover_core.swerve.body_twist`, with a **true** wheel radius 1.5 % larger than configured and random slip; stops at walls. Full 3-D orientation: yaw times a turn about the flip axis, so `/sim/flip` turns it over (2 s, wheels off the floor) | `rover_sim/world_node.py` |
-| MPU-9250 | 200 Hz gyro/accelerometer in batches of 4 like the FIFO, in `chassis_link` (gravity reads −g when inverted, the roll rate shows during a flip), constant gyro bias, white noise, speed-dependent vibration | same |
+| MPU-9250 | 200 Hz gyro/accelerometer in batches of 4 like the FIFO, in sensor axes using the inverse [configured mount](../ros2_ws/src/rover_estimation/config/estimation.yaml), constant gyro bias, white noise, speed-dependent vibration | same |
 | LDROBOT D800 (STL-27L) | 0.2° beams traced in 3-D from the mount, so the scan plane hits the floor and ceiling mid-flip; 1.2 cm + 0.4 % range noise, 2 % dropouts, 25 m | same |
 | RealSense D455 depth | 128×96 16UC1 image + `CameraInfo` on the `realsense2_camera` topics, traced in 3-D from the mount in `depth.yaml`; stereo error z²·0.1 px/(390 px·0.095 m), 5 % fill dropouts, 0.4–10 m | same |
 | Pico battery monitor | 6S pack model, same JSON as `pico_battery` | same |
@@ -21,7 +21,66 @@ radius come from `rover_drive/config/rover.yaml` and the LiDAR mount from
 `rover_autonomy/config/depth.yaml`, so a change to the vehicle settings
 changes the simulation too.
 
-Where the sensor numbers come from:
+### Long-run comparison
+
+The limited-steering simulation now passes the same quantized wheel limits
+as the vehicle to the recovery selector. Earlier tests without this argument
+could hold a blended twist with `changing motion axis` during a turn.
+These tests model a chassis without measured tyre-edge returns. They cannot
+validate whether a real short return came from the rover.
+
+Use a separate unused ROS domain with localhost discovery, a clean simulator
+graph and the same built workspace in both terminals. For the paired
+experiment the following launch overrides reproduce the 2998556 vehicle
+costmap settings. Do not use the hardware launch.
+
+```bash
+export ROS_DOMAIN_ID=179 ROS_LOCALHOST_ONLY=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+ros2 launch rover_sim sim.launch.py station:=false record:=false seed:=18 \
+  footprint_padding:=0.0 local_inflation:=0.4 global_inflation:=0.45
+```
+
+With the same environment, run
+`python3 sim/long_run_trial.py --distance 3.2 --outbound 78` in the second
+terminal. End the isolated launch after the score, including on failure.
+The [trial](../sim/long_run_trial.py) requests HOME after the range target
+or the outbound deadline. It checks the independent contact counter,
+truth freshness, position error, route output and completion. A return
+after an outbound timeout fails the trial. These short checks do not
+establish long-distance endurance or completion of autonomous exploration.
+
+For a synthetic endurance run change the launch to `world:=long_hall seed:=7`
+and use `--world long_hall --distance 22.87 --outbound 205 --inbound 215`.
+The [hall](../ros2_ws/src/rover_sim/worlds/long_hall.yaml) is an invented
+30 m corridor with side recesses and posts. Its range target is measured
+in the simulator start frame. It is not the historical lab or a replay.
+The rover can see the end of this hall and finish exploring before it
+has travelled the target range. For a separate distance challenge use
+[`range_hall`](../ros2_ws/src/rover_sim/worlds/range_hall.yaml) for both
+world arguments. Only the end wall moves, extending the hall to 40 m.
+Keep the seed, pillars, range threshold and deadlines unchanged.
+The score reports whether HOME was requested by the runner or started
+automatically. Verified return and reaching range are separate outcomes.
+Both are required for a passing trial. The original position-only result
+is now `home_position_verified`. Full HOME success also requires independent
+heading alignment using the [scenario tolerance](../ros2_ws/src/rover_sim/rover_sim/scenario.py).
+This affects the offline result only. See the [heading limitation](08_plan.md#jetson-simbus-trials--16-december).
+
+With `--trace range7.trace.json`, inspect motion after the run using
+[`python3 tools/trial_motion.py range7.trace.json`](../tools/trial_motion.py).
+It separates outbound and return, reporting total and longest continuous
+spans for each motion class. The [classifier](../tools/trial_motion.py)
+uses translation first, then absolute wrapped yaw rate. Small residual
+motions below both thresholds count as stationary. Missing samples are
+gaps and contribute no distance. A gap in the independent trial monitor
+still disqualifies the run even if the sampled trace looks continuous.
+The trace also records estimator status when available. For each sustained
+turn the tool unwraps incremental yaw separately for truth, odometry and
+SLAM, then measures IMU callbacks and estimator-reported gaps over the
+overlapping status interval. These are receive-time comparisons, including
+transport lag. A low callback rate alone does not quantify lost rotation.
+
+### Sensor references
 
 | Sensor | Published figure | Simulation |
 |---|---|---|

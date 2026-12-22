@@ -887,6 +887,61 @@ function disconnect() {
   logEvent('disconnected');
 }
 
+// A service restart is local maintenance. Never send it on the drive link.
+const restartButton = $('restart-service');
+const restartDialog = $('restart-dialog');
+const restartConfirm = $('restart-confirm');
+const restartStatus = $('restart-status');
+const restartAllowed = () => canControl && link.connected && fresh() && latest?.cmd?.estop === true;
+let restartPending = false;
+let restartAddress = null;
+restartButton.hidden = !canControl || !['localhost', '127.0.0.1'].includes(location.hostname);
+restartButton.addEventListener('click', () => {
+  restartAddress = link.address;
+  restartStatus.textContent = restartAllowed()
+    ? restartAddress + ' · 지도와 HOME이 초기화됩니다. 주차하고 모터 전원을 분리한 상태에서만 진행하세요.'
+    : '로버를 연결하고 미션을 정지한 뒤 E-STOP을 걸어 주세요.';
+  restartConfirm.hidden = !restartAllowed();
+  $('restart-close').textContent = restartConfirm.hidden ? '닫기' : '취소';
+  restartDialog.showModal();
+});
+$('restart-close').addEventListener('click', () => restartDialog.close());
+restartConfirm.addEventListener('click', async () => {
+  if (restartPending) return;
+  restartConfirm.hidden = true;
+  $('restart-close').textContent = '닫기';
+  if (!restartAllowed() || restartAddress !== link.address) {
+    restartStatus.textContent = '연결이나 정지 상태가 변경되어 취소했습니다.';
+    return;
+  }
+  restartPending = true;
+  restartButton.disabled = true;
+  restartButton.textContent = 'RESTARTING…';
+  restartStatus.textContent = '정지 상태를 확인한 뒤 서비스를 재시작합니다. 완료될 때까지 모터 전원 분리를 유지하세요.';
+  const messages = {
+    ok: '서비스 재시작 완료 · IDLE · E-STOP 유지 · Nav2 및 센서 준비됨',
+    busy: '이미 재시작 중입니다.',
+    park: '정지 상태 또는 배터리 정보를 확인하지 못해 실행하지 않았습니다.',
+    address: '스테이션 실행 시 --rover 주소와 연결 주소가 일치해야 합니다.',
+    verify: '서비스 또는 시작 설정을 검증하지 못해 실행하지 않았습니다.',
+    legacy: '기존 서버에서는 재시작할 수 없습니다. 이 PC의 새 스테이션 http://127.0.0.1:8766/ 을 사용하세요.',
+    forbidden: '이 PC의 로컬 스테이션에서만 실행할 수 있습니다.',
+    unconfirmed: '재시작 완료를 확인하지 못했습니다. 전원을 분리한 채 연결과 서비스 상태를 확인하세요.',
+  };
+  let result;
+  try {
+    const response = await fetch('/api/service/restart', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rover: restartAddress, parked: true }),
+    });
+    result = response.status === 404 ? 'legacy' : (await response.json()).result;
+  } catch { result = 'unconfirmed'; }
+  restartStatus.textContent = messages[result] || messages.unconfirmed;
+  logEvent(restartStatus.textContent, result !== 'ok');
+  restartButton.textContent = 'RESTART';
+  restartButton.disabled = restartPending = false;
+});
+
 $('connect').addEventListener('click', () => (link.address === null ? connect() : disconnect()));
 $('rover-address').addEventListener('keydown', e => { if (e.key === 'Enter') { e.target.blur(); connect(); } });
 

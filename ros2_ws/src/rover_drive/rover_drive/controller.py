@@ -30,6 +30,14 @@ def steering_limits_required(radius, configured=False):
     return configured or radius >= D200_NOMINAL_RADIUS_M
 
 
+def steering_intervals(vehicle):
+    """Quantized limited-steering geometry shared by both launch profiles."""
+    wheels = [WheelConfig(name=n, **w) for n, w in vehicle["wheels"].items()]
+    drive = SwerveDrive(wheels, vehicle["wheel_radius"], vehicle.get("max_drive_raw", 135),
+                        steer_asymmetric_limits=True)
+    return [[w.name, w.x, w.y, w.offset, w.steer_min, w.steer_max] for w in drive.geometry]
+
+
 @dataclass
 class WheelConfig:
     name: str

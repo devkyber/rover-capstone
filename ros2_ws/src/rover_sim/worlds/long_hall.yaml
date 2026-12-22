@@ -1,0 +1,14 @@
+# Synthetic endurance route. No people, floor openings or tyre self-echo model.
+# Unequal side recesses and posts provide landmarks along the straight.
+name: long_hall
+size: [30, 5]
+start: [1.4, 2.5, 0]
+walls:
+  - [0, 0.6, 7.1, 0.6, 7.1, 0, 9.3, 0, 9.3, 0.6, 23.2, 0.6, 23.2, 0, 24.7, 0, 24.7, 0.6, 30, 0.6, 30, 4.4, 17.9, 4.4, 17.9, 5, 15.4, 5, 15.4, 4.4, 0, 4.4, 0, 0.6]
+posts:
+  - [4.6, 4.1, 0.13]
+  - [10.9, 0.9, 0.15]
+  - [13.2, 4.1, 0.16]
+  - [18.9, 1.0, 0.12]
+  - [22.3, 4.1, 0.18]
+  - [27.7, 0.9, 0.14]

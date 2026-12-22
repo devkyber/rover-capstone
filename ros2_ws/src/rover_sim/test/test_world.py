@@ -2,7 +2,27 @@ import math
 
 import numpy as np
 
-from rover_sim.world import World
+from rover_sim.world import World, _ray_segments
+
+
+def test_post_culling_preserves_all_ranges_including_grazing_and_vertical_rays():
+    rng = np.random.default_rng(15)
+    for walls in ([], [[0, 0, 12, 0, 12, 5, 0, 5, 0, 0]]):
+        world = World({"walls": walls, "posts": [[3., 2., .25], [4., 2., .25], [8., 1., .1]]})
+        for x, y in [(0., 2.25), (3., 2.), (3., 2.25), (3.249, 2.), (9., 2.)]:
+            angles = np.r_[0., math.pi, rng.uniform(-math.pi, math.pi, 1800)]
+            dx, dy = np.r_[0., np.cos(angles)], np.r_[0., np.sin(angles)]
+            expected = _ray_segments(x, y, dx, dy, world.segments)[0]
+            np.testing.assert_array_equal(world._static_ranges(x, y, dx, dy), expected)
+
+
+def test_no_hit_and_vertical_rays_keep_drop_bottom_and_box_top():
+    world = World({"drops": [[1., 1., .4, .4, 0., .3]],
+                   "low": [[2., 1., .4, .4, 0., .2]]})
+    rays = np.array([[0., 0., -1.], [0., 0., 1.], [1., 0., 0.]])
+    with np.errstate(all="raise"):
+        np.testing.assert_allclose(world.cast3d((1., 1., .5), rays, 5.), [.8, np.inf, np.inf])
+        np.testing.assert_allclose(world.cast3d((2., 1., .5), rays, 5.), [.3, np.inf, np.inf])
 
 ROOM = {"start": [1.0, 1.0, 0], "walls": [[0, 0, 4, 0, 4, 3, 0, 3, 0, 0]],
         "posts": [[3.0, 1.0, 0.2]]}

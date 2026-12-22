@@ -23,13 +23,19 @@ from rover_core.mission_command import normalize_mission_command
 from rover_core.swerve import Twist2D, Wheel, limit_twist
 
 from .mission_state import ACTIVE, drive_deadline
-from .escape import HEADINGS, choose_heading, free_distance, nearest_free, scan_change
+from .escape import HEADINGS, choose_heading, free_distance, nearest_free, scan_change, shorter_slide
 
 CARDINAL_HEADINGS = (0.0, math.pi / 2, math.pi, -math.pi / 2)
 
 
 def yaw_of(q):
     return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+
+
+def planar_footprint(xy, tx, ty, yaw):
+    """Return a costmap polygon to base axes, preserving offsets and padding."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    return (np.asarray(xy, dtype=float) - (tx, ty)) @ np.array([[c, -s], [s, c]])
 
 
 def moving(msg):
@@ -164,13 +170,21 @@ class Escape(Node):
         # The local costmap publishes the oriented footprint in odom. Transform
         # at its own stamp; the matching odometry TF may arrive one callback later.
         try:
-            t = self.tf.lookup_transform(self.base, m.header.frame_id, Time.from_msg(m.header.stamp))
+            t = self.tf.lookup_transform(m.header.frame_id, self.base, Time.from_msg(m.header.stamp))
         except tf2_ros.TransformException:
             return
-        yaw = yaw_of(t.transform.rotation)
-        c, s = math.cos(yaw), math.sin(yaw)
-        x = c * xy[:, 0] - s * xy[:, 1] + t.transform.translation.x
-        y = s * xy[:, 0] + c * xy[:, 1] + t.transform.translation.y
+        # Nav2 publishes a planar polygon. Invert the same planar pose:
+        # using the translation of an inverted 3D TF with yaw-only rotation
+        # adds a fictitious offset proportional to tilt and odometry drift.
+        q = t.transform.rotation
+        position = t.transform.translation
+        norm = q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w
+        if not (abs(norm - 1.) < 1e-3 and math.isfinite(position.x)
+                and math.isfinite(position.y)):
+            self.footprint_until = -math.inf
+            self.pending_footprint = None
+            return
+        x, y = planar_footprint(xy, position.x, position.y, yaw_of(q)).T
         if np.ptp(x) < 1e-5 or np.ptp(y) < 1e-5:
             self.footprint_until = -math.inf
         else:
@@ -372,6 +386,9 @@ class Escape(Node):
                 self.block_reason = reason
             self._send(Twist() if reason else m)
 
+    def _choose_slide(self, headings):
+        return choose_heading(self.points, self.half_len, self.half_wid, self.margin, headings=headings)
+
     def _tick(self):
         self._update_footprint()
         now = time.monotonic()
@@ -396,8 +413,13 @@ class Escape(Node):
                 return
             free = free_distance(self.points, heading, self.half_len, self.half_wid, self.margin, remaining)
             if free < remaining - 1e-9:
-                self._end("obstacle in remaining slide")
-                return
+                # A shorter safe segment still has to pass all the field
+                # checks below. Preserve the old behaviour outside the adapter.
+                allowed = shorter_slide(remaining, free) if hasattr(self,"_start_refused") else 0.
+                if not allowed:
+                    self._end("obstacle in remaining slide")
+                    return
+                self.escaping = t0, heading, goal-remaining+allowed, start
             cmd = Twist()
             x, y = math.cos(heading), math.sin(heading)
             cmd.linear.x = self.speed * x if abs(x) > 1e-9 else 0.0
@@ -410,11 +432,14 @@ class Escape(Node):
         stuck = (self.want_since is not None and now < self.nav_until and now - self.want_since > self.wedged_s
                  and (still or self._slipping()))
         lethal = self.lethal_since is not None and now < self.costmap_until and now - self.lethal_since > self.lethal_s
-        if not (stuck or lethal):
+        # A controller can refuse every twist before the ordinary wedged
+        # timer starts. Only the field adapter has the fresh local evidence.
+        refused = (still and hasattr(self, "_start_refused") and self._start_refused(now))
+        if not (stuck or lethal or refused):
             return
-        why = "wedged" if stuck else "start in lethal space"
+        why = "blocked start" if refused else ("wedged" if stuck else "start in lethal space")
         path, want = None, self.distance
-        if not stuck and not self.axis_motion:
+        if lethal and not stuck and not self.axis_motion:
             exit_cell = nearest_free(*self.costmap)
             if exit_cell is not None:
                 heading, d = exit_cell
@@ -424,7 +449,7 @@ class Escape(Node):
                     path, want = (heading, free), need
         if path is None:
             headings = CARDINAL_HEADINGS if self.axis_motion else HEADINGS
-            path = choose_heading(self.points, self.half_len, self.half_wid, self.margin, headings=headings)
+            path = self._choose_slide(headings)
         if path is None:
             self._event(f"{why}, no free direction")
             self.last_end = now

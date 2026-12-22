@@ -177,3 +177,41 @@ def test_canceled_recovery_ignores_late_active_status_until_new_mission(node):
     node._on_smoothed(velocity())
     assert moving(node.selected.publish.call_args[0][0])
     assert not node.escaping
+
+
+def test_tilted_odom_costmap_uses_forward_planar_pose():
+    from types import SimpleNamespace
+    from geometry_msgs.msg import TransformStamped
+    from rclpy.time import Time
+    t = TransformStamped()
+    t.transform.translation.x, t.transform.translation.y, t.transform.translation.z = (
+        14.6162565268, 5.4439132704, .4012862195)
+    q = t.transform.rotation
+    q.x, q.y, q.z, q.w = .0300951470, .0601077793, -.7745641394, -.6289131346
+    fp = PolygonStamped()
+    fp.header.frame_id = "odom"
+    fp.header.stamp.sec = 123
+    fp.polygon.points = [Point32(x=x, y=y) for x, y in (
+        (14.2992773, 5.6374316), (14.8275576, 5.7493262),
+        (14.9332352, 5.2503953), (14.4049559, 5.1385007))]
+    n = SimpleNamespace(pending_footprint=fp, tf=Mock(), base="base_link",
+                        nominal_half=(.21, .26), _expiry=lambda stamp, age, now: now+age)
+    n.tf.lookup_transform.return_value = t
+    Escape._update_footprint(n)
+    n.tf.lookup_transform.assert_called_once_with("odom", "base_link", Time.from_msg(fp.header.stamp))
+    assert (n.half_len, n.half_wid) == pytest.approx((.255, .270), abs=2e-6)
+    assert n.pending_footprint is None
+    n.pending_footprint = fp
+    q.w = float("nan")
+    Escape._update_footprint(n)
+    assert n.footprint_until == -math.inf
+
+
+@pytest.mark.parametrize("yaw", [0., -.4, 1.71, -3.13])
+def test_planar_footprint_retains_real_asymmetry(yaw):
+    from rover_autonomy.escape_node import planar_footprint
+    import numpy as np
+    p = np.array([[.32, .31], [.32, -.27], [-.28, -.27], [-.28, .31]])
+    c, s = math.cos(yaw), math.sin(yaw)
+    world = p @ np.array([[c, s], [-s, c]]) + (85., -32.)
+    np.testing.assert_allclose(planar_footprint(world, 85., -32., yaw), p, atol=1e-10)

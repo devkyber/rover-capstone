@@ -20,7 +20,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-from rover_drive.controller import steering_limits_required
+from rover_drive.controller import steering_intervals, steering_limits_required
 
 
 def _nodes(context):
@@ -36,7 +36,7 @@ def _nodes(context):
     if LaunchConfiguration("vehicle").perform(context) == "d200":
         path = os.path.join(get_package_share_directory("rover_sim"), "config", "d200_geometry.yaml")
         with open(path) as stream:
-            geometry = yaml.safe_load(stream)
+            geometry = {**geometry, **yaml.safe_load(stream)}
         drive_steering = {"steer_outward_only": True}
     axis_motion = LaunchConfiguration("axis_motion").perform(context)
     if axis_motion == "auto":
@@ -50,6 +50,8 @@ def _nodes(context):
         world_geometry = {**drive_geometry, "footprint_half": [x, y], "chassis_height": radius}
         autonomy_geometry = {"footprint_override": json.dumps([[x, y], [x, -y], [-x, -y], [-x, y]]),
                              "base_height_override": str(radius)}
+    if axis_motion.lower() in ("true", "1"):
+        autonomy_geometry["steer_geometry"] = json.dumps(steering_intervals(geometry))
     return [
         Node(package="rover_sim", executable="world_node", name="sim_world", output="screen",
              parameters=[sim, {**world_geometry, "world": world, "seed": LaunchConfiguration("seed"),
@@ -60,7 +62,7 @@ def _nodes(context):
         Node(package="rover_estimation", executable="estimator_node", name="estimator",
              output="screen", parameters=[est, drive_geometry]),
         Node(package="rover_drive", executable="station_link", name="station_link",
-             output="screen", parameters=[cfg]),
+             output="screen", parameters=[cfg], condition=IfCondition(LaunchConfiguration("station"))),
         Node(package="rover_drive", executable="run_recorder", name="run_recorder", output="screen",
              parameters=[cfg, {"log_root": log_root}], condition=IfCondition(LaunchConfiguration("record"))),
         Node(package="rover_drive", executable="clip_recorder", name="clip_recorder", output="screen",
@@ -86,6 +88,7 @@ def generate_launch_description():
         DeclareLaunchArgument("use_autonomy", default_value="true"),
         DeclareLaunchArgument("axis_motion", default_value="auto"),
         DeclareLaunchArgument("record", default_value="true"),
+        DeclareLaunchArgument("station", default_value="true"),
         # Nav2 overrides passed through to autonomy.launch.py (defaults = nav2.yaml);
         # sim/run_scenarios.sh SIM_PROFILE=vehicle sets the rover's values.
         DeclareLaunchArgument("use_depth_costmap", default_value="true"),

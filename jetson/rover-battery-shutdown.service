@@ -1,0 +1,16 @@
+[Unit]
+Description=Rover critical battery and torque shutdown
+Before=rover-long-run.service
+[Service]
+Type=simple
+Environment=ROVER_START_ESTOP=1
+Environment=ROS_DOMAIN_ID=0
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=PYTHONNOUSERSITE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=FASTRTPS_DEFAULT_PROFILES_FILE=/opt/rover-one/rover-releases/current/src/ros2_ws/install/share/rover_drive/config/fastdds_udp.xml
+ExecStart=/bin/bash -ec 'source /opt/ros/humble/setup.bash; source /opt/rover-one/rover-releases/current/src/ros2_ws/install/setup.bash; exec /usr/bin/python3 %h/.local/lib/rover-battery/battery_shutdown.py'
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=default.target

@@ -33,6 +33,7 @@
   <button id="connect" type="button">CONNECT</button>
   <span id="link-label" class="status-text" role="status">DISCONNECTED</span>
 
+  <button id="restart-service" type="button" hidden title="Restart Jetson rover service · resets map and HOME">RESTART</button>
   <select id="station-view" aria-label="Station view" hidden>
     <option value="dashboard">Dashboard + control</option>
     <option value="monitor">Monitor only</option>
@@ -56,6 +57,14 @@
           title="Clear the plots, path and statistics on this page. The rover and its log are not touched.">RESET</button>
   <button id="theme" type="button" aria-label="Switch between dark and light">&#9728;</button>
 </header>
+<dialog id="restart-dialog" aria-labelledby="restart-title" aria-describedby="restart-status" lang="ko">
+  <strong id="restart-title">Jetson 주행 서비스 재시작</strong>
+  <p id="restart-status" role="status"></p>
+  <div>
+    <button type="button" id="restart-close" autofocus>취소</button>
+    <button type="button" id="restart-confirm" hidden>모터 전원 분리 확인 · 재시작</button>
+  </div>
+</dialog>
 
 <p id="mode-note" class="mode-note" role="status" hidden></p>
 

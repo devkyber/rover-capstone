@@ -86,3 +86,11 @@ def test_wall_exception_preserves_margin_for_independent_front_object():
     pts = np.vstack([side, [HL + M + 0.012, 0.0]])
     assert math.isclose(free_distance(pts, 0, HL, HW, M), 0.012, abs_tol=1e-9)
     assert free_distance(side, math.pi / 2, HL, HW, M) == 0
+
+
+def test_slide_shrinks_only_with_positive_room_on_every_observation():
+    from rover_autonomy.escape import shorter_slide
+    assert shorter_slide(.1, .1, .2) == .1
+    assert abs(shorter_slide(.1, .07, .09) - .06) < 1e-8
+    for limit in (0., -.01, .039, float("nan"), float("inf")):
+        assert shorter_slide(.1, limit, .1) == 0.

@@ -20,7 +20,7 @@ controller_server:
       use_cost_regulated_linear_velocity_scaling: true
       inflation_cost_scaling_factor: 3.0
       use_rotate_to_heading: true
-      rotate_to_heading_min_angle: 0.45
+      rotate_to_heading_min_angle: 0.64  # track moderate bends with a steering-limited arc
       rotate_to_heading_angular_vel: 0.6
       max_angular_accel: 1.5
       allow_reversing: false

@@ -16,11 +16,11 @@ velocity on `/cmd_vel/nav`. The same launch file runs on the vehicle
 | 2 | Nav2 `controller_server` | The limited-steering profile uses Regulated Pure Pursuit to turn toward the path and advance. The Omni MPPI profile scores steering effort through `SwerveSteerCritic`. | `axis_controller.yaml`, `nav2.yaml` |
 | 2 | Nav2 `behavior_server`, `bt_navigator` | Recoveries (clear costmaps, wait, back up) in Nav2's replanning tree with this rover's recovery timing ([Recoveries](#recoveries)) | `rover_autonomy/behavior_trees/navigate_rover.xml` |
 | 2 | `velocity_smoother` | Limits acceleration so the steering servos can keep up | same |
-| 2 | `collision_monitor` | Last check on the raw scan and the depth obstacles: limits any motion that would bring the footprint into an obstacle within 1.2 s ("approach"), 60 % speed with anything inside a 0.40 m square (was 40 % inside 0.55 m, which capped the rover at 0.06 m/s in any furnished room) | same |
+| 2 | `collision_monitor` | Applies the configured proximity slowdown. The approach polygon has an empty topic in this restoration. Do not rely on predictive braking until a real footprint is verified on Humble. | [Limit and release decision](08_plan.md#evidence-and-limits) |
 | 2 | `escape` | Unsticks the rover when Nav2 cannot: wedged, or its own cell lethal ([Recoveries](#recoveries)) | `escape_node.py`, `escape.py` |
 | 1 | `scan_upright` | Publishes the navigation scan in `laser_upright` on `/scan_upright` and holds scans while the rover turns over | `rover_autonomy/scan_upright.py` |
 | 3 | `depth_obstacles` | D455 depth image → obstacles below the scan plane and drop edges, as point clouds in `base_link` | `rover_autonomy/config/depth.yaml` |
-| 3 | Costmaps | LiDAR obstacle layer + a separate depth layer, inflation 0.5–0.6 m (vehicle: 0.45–0.5 m, below) | `nav2.yaml` |
+| 3 | Costmaps | LiDAR obstacle layer and separate depth layer with vehicle overrides below | `nav2.yaml` |
 | 3 | `people` (off) | YOLO people detector on the colour image, range from the LiDAR → `/people/detections`, `/people/points`. Runs only with `use_people:=true` and a model file on the Jetson | `rover_autonomy/people.py` |
 | 4 | `mission_node` | Missions, frontier exploration, battery and E-STOP rules, decision log | `rover_autonomy/mission_node.py` parameters |
 
@@ -66,12 +66,13 @@ and collision monitor also receive closer returns through `/scan_upright`.
 | Argument | Vehicle | `nav2.yaml` | Why |
 |---|---|---|---|
 | `axis_motion` | automatic for limited steering | false in standalone autonomy launch | Regulated Pure Pursuit drives arcs; `escape` passes every command through `limit_twist` (`rover_core/swerve.py`) with the wheel limits from `drive.launch.py`, so an arc tighter than about 0.65 m radius is eased wider and a diagonal outside ±15° of the body axis or of sideways moves to the nearest reachable direction. Past 0.45 rad of heading error it turns in place. The drive applies the same limit to operator commands. Before 2026-12-10 the commands were split into separate turn and drive phases, which stopped the rover between them. |
-| `use_depth_costmap` | false | true | When true, the D455 supplies obstacle marks to both costmaps and Collision Monitor, clearing from `camera_link`. Off on the vehicle: on the reflective lab floor the marks did not clear and left no plannable floor (2026-12-09, 2026-12-10), and the low inverted mount sees almost no floor. |
-| `footprint_padding` | 0.02 | 0.02 | |
-| `local_inflation` / `global_inflation` | 0.45 / 0.5 m | 0.5 / 0.6 m | 0.5 / 0.6 left no plannable floor between the chair legs, cables and bags of the lab; 0.35 / 0.4 without padding scraped walls 63 times in the lab simulation |
+| `use_depth_costmap` | true by default | true | D455 observations feed both costmaps and the monitor. Saved YAML does not establish the live setting for a past trial. |
+| `footprint_padding` | vehicle override | 0.02 | See the launch file below. |
+| `local_inflation` / `global_inflation` | vehicle overrides | 0.5 / 0.6 m | Vehicle parameters are set at launch. |
 
-`sim/run_scenarios.sh` with `SIM_PROFILE=vehicle` runs the simulator with
-the same arguments.
+[Vehicle launch](../ros2_ws/src/rover_drive/launch/drive.launch.py) owns
+the overrides. The historical `SIM_PROFILE=vehicle` in `sim/run_scenarios.sh`
+uses earlier settings. See the [paired trial](09_simulation.md#long-run-comparison).
 
 First autonomous runs, 2026-12-09, lab, 100 mm wheels, LiDAR-only Nav2
 (`logs/vehicle_runs/20261209-205043_boot`, `sim/analyze_run.py`): 242 s of
@@ -175,13 +176,93 @@ Rules checked twice a second whatever the mission:
   cancelled. In exploration its frontier is set aside for 90 s (a person or
   a door may have blocked it) and retried; after a second failure it is
   given up, and the completion report counts it as unreachable.
-- **Honest endings:** GOTO and HOME end in FAILED, not DONE, after three
-  failed tries; a patrol fails when a whole loop reaches no waypoint.
+- **End states.** GOTO fails after three unsuccessful attempts. HOME may
+  use the bounded retry below. A patrol fails if a whole loop reaches no waypoint.
 
 Every choice is published as `rover_interfaces/Decision` on
 `/rover/decision` with the inputs that drove it (frontier length and distance,
 battery reading, …), so a run bag shows why the rover did what it did.
 `/rover/mission_status` (JSON, 2 Hz) feeds the Station.
+
+### Field v12 terrain and passages
+
+The [field launch](../jetson/long_run_field.launch.py) uses the installed
+One depth pipeline and refuses a depth configuration with drop marking
+disabled. [FieldDepth](../jetson/long_run_depth.py) consumes the same
+timestamped points after the ordinary guard publishes. It adds evidence
+without removing marks from that pipeline. The installed TerrainConfig
+owns the grade, speed and braking parameters. The
+[field history](../jetson/long_run_terrain.py) requires consistent signed
+grades before committing. A sparse descent requires a measured plane in
+every lateral strip. A visible riser and a blind edge both divert the route.
+Only the blind edge expires by time. A persistent drop needs matching native
+drop evidence. The selector reprojects edges as the chassis moves, including
+during slides. The [planning map](../ros2_ws/src/rover_autonomy/rover_autonomy/planning_map.py)
+reprojects them after map corrections for both Nav2 and frontier selection.
+
+Missing depth can hide a staircase entirely. Ambiguous ground away from a
+recognized ramp can still permit reduced speed under the installed floor
+policy. A known ramp with lost support or an expired terrain stream inhibits
+autonomous motion. This does not qualify unguarded stairs for field use.
+Test the actual surfaces with physical separation from the stair side.
+
+The [route plugin](../ros2_ws/src/rover_route/src/route.hpp) searches known
+free cells for a smoother passage around mapped obstructions. During
+EXPLORE, a changing frontier can keep its old approach while distance
+decreases. Repeated short excursions can trigger a local exit waypoint.
+On a supported grade, heading breaks ties in favour of aligned branches.
+Sustained transverse rotation with stationary wheels invalidates the
+session pose, HOME and mission. Restart mapping while parked after a
+suspected carry. This detector can miss a level translation.
+
+### Long-run retries
+
+The [mission manager](../ros2_ws/src/rover_autonomy/rover_autonomy/mission_node.py)
+owns both options. The candidate enables `retry_opening`. The experimental
+`retry_home_via_trail` defaults off outside the external vehicle overlay.
+The overlay enables a map-checked hint after the first ordinary HOME failure.
+The [failed hall trial](08_plan.md#jetson-simbus-trials--16-december) remains a limit on the evidence for this option.
+Neither publishes velocity or changes a costmap.
+
+* When an EXPLORE goal fails and the normal shortlist is empty,
+  [frontier selection](../ros2_ws/src/rover_autonomy/rover_autonomy/frontier.py)
+  can propose a different free cell on a suppressed cluster. It respects
+  clearance, exclusions and the existing reach distance. Only one extra
+  dispatch follows a normal failure. A failed alternate returns to the
+  ordinary retry policy. A connected frontier does not imply a valid path.
+* When enabled for outbound missions [ReturnTrail](../ros2_ws/src/rover_autonomy/rover_autonomy/return_trail.py)
+  samples map poses in memory. Large position jumps and observation gaps
+  start a new segment. After ordinary HOME attempts fail, a non-battery
+  return can try one earlier, currently free pose closer to HOME. Nav2
+  plans to it and resumes the original HOME within its retry budget.
+  Only arrival at HOME counts. There is no persistent trail, map correction
+  or proof of free space along the historical route.
+
+### Field departure and low voltage
+
+The [field selector](../jetson/long_run_escape.py) checks for fresh pursuit
+requests at rest with no motion request and a nearby occupied boundary.
+It checks the local grid again during a slide. A straight departure uses
+the straight tyre box only while measured and commanded steering fit the
+[verified band](../jetson/long_run_blockage.py). Stale feedback restores
+the full steering sweep. A persistent blocked origin pauses the mission
+after bounded recovery instead of exhausting unrelated frontiers.
+The [local depth layer](../ros2_ws/src/rover_route/src/plugins.cpp) tracks
+depth marks separately and requires repeated stamped floor observations
+over the full cell for extra clearing. Unobserved space stays unresolved.
+
+The vehicle runs the [battery watchdog](../jetson/battery_shutdown.py)
+in an [independent service](../jetson/rover-battery-shutdown.service).
+The first fresh valid pack-average cell reading at or below the drive
+configuration's critical level latches an emergency stop even during teleop.
+A critical drive report also triggers it. The watchdog records the event and
+stops the drive service after stop acknowledgement or a bounded wait.
+Once the bus owner exits, it disables torque and reads back all eight
+servos. A nonresponding servo is logged and does not veto system shutdown.
+A rebound does not cancel it. It requires the Jetson vehicle domain and
+noninteractive poweroff permission. A denied request retries with the stop
+held. This software cannot measure the weakest individual cell or disconnect
+the battery electrically. Simulated launches omit the watchdog.
 
 ### Frontier choice, worked example
 

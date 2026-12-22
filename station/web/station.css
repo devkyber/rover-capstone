@@ -114,6 +114,20 @@ b { font-weight: 700; }
 .toolbar > :not(.spacer) { flex-shrink: 0; }
 .toolbar .spacer { min-width: 0; }
 .toolbar .status-text { min-width: 0; font-size: 11px; }
+#restart-dialog {
+  max-width: min(410px, 94vw);
+  background: var(--panel);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 20px;
+  line-height: 1.6;
+  word-break: keep-all;
+}
+#restart-dialog::backdrop { background: rgb(0 0 0 / 65%); }
+#restart-dialog > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+#restart-confirm { color: var(--accent); border-color: currentColor; }
+#restart-confirm[hidden], #restart-service[hidden] { display: none; }
 #connect { width: 104px; }
 #theme { width: 30px; padding-inline: 0; }
 #link-label { width: 96px; overflow: hidden; text-overflow: ellipsis; }

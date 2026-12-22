@@ -1,0 +1,3 @@
+<library path="rover_route">
+  <class name="rover_route/SmoothPlanner" type="rover_route::SmoothPlanner" base_class_type="nav2_core::GlobalPlanner"/>
+</library>

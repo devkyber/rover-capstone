@@ -1,0 +1,14 @@
+# Independent distance test with enough unseen corridor beyond 22.87 m.
+# Earlier long_hall can finish mapping before the range objective.
+name: range_hall
+size: [40, 5]
+start: [1.4, 2.5, 0]
+walls:
+  - [0, 0.6, 7.1, 0.6, 7.1, 0, 9.3, 0, 9.3, 0.6, 23.2, 0.6, 23.2, 0, 24.7, 0, 24.7, 0.6, 40, 0.6, 40, 4.4, 17.9, 4.4, 17.9, 5, 15.4, 5, 15.4, 4.4, 0, 4.4, 0, 0.6]
+posts:
+  - [4.6, 4.1, 0.13]
+  - [10.9, 0.9, 0.15]
+  - [13.2, 4.1, 0.16]
+  - [18.9, 1.0, 0.12]
+  - [22.3, 4.1, 0.18]
+  - [27.7, 0.9, 0.14]

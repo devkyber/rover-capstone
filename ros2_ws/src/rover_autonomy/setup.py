@@ -19,6 +19,7 @@ setup(
     zip_safe=True,
     tests_require=["pytest"],
     entry_points={"console_scripts": [
+        "planning_map = rover_autonomy.planning_map:main",
         "mission_node = rover_autonomy.mission_node:main",
         "depth_obstacles = rover_autonomy.depth_obstacles:main",
         "scan_upright = rover_autonomy.scan_upright:main",
