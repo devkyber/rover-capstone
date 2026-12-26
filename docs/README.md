@@ -35,7 +35,7 @@ jump to the page that owns the fact you need.
 | V22 Scout | [Test guide and firmware](../scout/README.md), [connection and controls](03_setup.md#v22-scout), [ROS transport](01_architecture.md#v22-scout-transport), [recording](07_data_and_logging.md#scout-data), [client source](../ros2_ws/src/rover_scout/SOURCE.md) |
 | Decisions and open questions | [08 Plan](08_plan.md) |
 
-## Relationship to devkyber/Rover
+## Relationship to devkyber/rover-contest
 
 The old repository is the field-certified vehicle from October–November
 2026: skid steer, BMI088, Clegg hammer, camera pan, B0201 camera. Its runtime

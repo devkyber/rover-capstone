@@ -44,7 +44,7 @@ Each step ends in something that can be run and checked on its own.
 
 | Decision | Choice |
 |---|---|
-| Repository | New repository; devkyber/Rover kept as reference and fallback |
+| Repository | New repository; devkyber/rover-contest kept as reference and fallback |
 | Middleware | ROS 2 Humble (JetPack 6.2.1 is Ubuntu 22.04) |
 | Body IMU | MPU-9250 on the Jetson SPI0 header, CS0 |
 | Flip state | Selects frames and signs only; never stops wheels |

@@ -4,12 +4,24 @@ Flip-tolerant, four-wheel independent-steering rover for the graduation
 capstone. The chassis is symmetric: it detects which face is down and
 drives normally either way up. ROS 2 Humble on a Jetson Orin Nano Super.
 
-Start with the [project handoff](docs/11_handoff.md) for the source branches,
+## Field results
+
+In the longer indoor trial the rover drove **90.00 m autonomously** and mapped **502.8 m² of free space** across a corridor and lobby. The rover also returned through a column course. Three completed returns ended within **4.41–6.10 cm** of the start on the onboard map.
+
+[Indoor results and CSV data](docs/evidence/indoor/README.md) · [Ramp experiments](docs/evidence/ramp-2026-12-17/README.md) · [Technical presentation](docs/evidence/rover-technical-presentation.pdf)
+
+The team developed the rover chassis and wheels, electronics and navigation, and the jumping Scout mechanism and control boards. The indoor measurements describe the main rover operating independently. The two platforms underwent separate motion trials.
+
+## Source guide
+
+The `main` branch contains the integration workspace. The `field-long-run-2026` and `field-one-2026` tags preserve the original field code.
+
+Start with the [project handoff](docs/11_handoff.md) for the source snapshots,
 field status and recorded results. For a Scout bench test, start with the
 [Scout test guide](scout/README.md).
 
 The field-certified skid-steer predecessor stays in
-[devkyber/Rover](https://github.com/devkyber/Rover) as a reference and
+[devkyber/rover-contest](https://github.com/devkyber/rover-contest) as a reference and
 manual-drive fallback.
 
 ## What is here

@@ -389,7 +389,7 @@ cd ros2_ws/src/rover_core && PYTHONPATH=. python3 -m unittest discover -s test -
 ## Access
 
 SSH aliases (`rover` over Wi-Fi, `rover-usb` over USB) and the Jetson key
-are set up on the operator's laptop as described in devkyber/Rover
+are set up on the operator's laptop as described in devkyber/rover-contest
 `docs/11_jetson_bringup.md`. Passwords are never written in this repository.
 
 ### USB-C link

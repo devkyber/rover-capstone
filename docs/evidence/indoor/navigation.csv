@@ -1,0 +1,3 @@
+trial,duration_s,distance_m,autonomous_m,autonomous_percent,max_offset_m,mapped_free_m2
+corridor,739.5,57.34,57.34,100.0,21.04,137.2
+corridor_lobby,1187.0,91.37,90.00,98.5,36.22,502.8

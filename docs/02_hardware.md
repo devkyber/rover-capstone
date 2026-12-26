@@ -212,6 +212,6 @@ commands is done on the Jetson in Layer 0.
 ## Network
 
 The router LAN, Wi-Fi profiles, SSH aliases and recovery steps are the same
-as the old vehicle; see `docs/11_jetson_bringup.md` in devkyber/Rover until
+as the old vehicle; see `docs/11_jetson_bringup.md` in devkyber/rover-contest until
 they are moved here. Credentials live only in ignored `*.local.md` files or
 the credential store.

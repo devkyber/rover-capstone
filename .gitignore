@@ -1,3 +1,6 @@
+# workstation launch settings
+.claude/launch.json
+
 # credentials and private material
 *.local.md
 private/
